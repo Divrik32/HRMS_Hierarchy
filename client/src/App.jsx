@@ -59,6 +59,10 @@ import AllEmployeeLeaves from "./pages/company/AllEmployeeLeaves";
 import AttendanceManagement from "./pages/employee/AttendanceManagement";
 import ProjectManagement from "./pages/employee/ProjectManagement";
 import Tickets from "./pages/employee/Tickets";
+import AllEmployeesTimesheetReportsForHR from "./pages/employee/AllEmployeesTimesheetReportsForHR";
+import AllEmployeeLeaveReportsForHR from "./pages/employee/AllEmployeeLeaveReportsForHR";
+import HrHolidaysCreation from "./pages/employee/HrHolidaysCreation";
+import UpdateProfileRequestForHR from "./pages/employee/UpdateProfileRequestForHR";
 
 const router = createBrowserRouter([
   // =====================================================
@@ -231,6 +235,10 @@ const router = createBrowserRouter([
         element: <Timesheet />,
       },
       {
+        path: "all-employees-timesheet-reports",
+        element: <AllEmployeesTimesheetReportsForHR />,
+      },
+      {
         path: "timesheet-approvals",
         element: <TimesheetApprovals />,
       },
@@ -238,6 +246,10 @@ const router = createBrowserRouter([
         path: "attendance",
         element: <EmployeeAttendance />,
       },
+      {
+  path: "hr-holidays-creation",
+  element: <HrHolidaysCreation />,
+},
       {
         path: "attendance-management",
         element: <AttendanceManagement />,
@@ -264,6 +276,10 @@ const router = createBrowserRouter([
         path: "leave-approvals",
         element: <PendingLeaves />,
       },
+      {
+  path: "all-employee-leave-reports",
+  element: <AllEmployeeLeaveReportsForHR />,
+},
 
       // Comp-Off Management
       {
@@ -277,6 +293,11 @@ const router = createBrowserRouter([
       {
         path: "comp-off-approvals",
         element: <CompOffApprovals />,
+      },
+            // HR - Update Profile Requests
+      {
+        path: "update-profile-requests",
+        element: <UpdateProfileRequestForHR />,
       },
       {
         path: "tickets",

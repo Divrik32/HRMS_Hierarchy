@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
-  Save,
   UserRound,
   Camera,
   LockKeyhole,
@@ -12,6 +11,7 @@ import {
   Download,
   Trash2,
   Plus,
+  Clock3,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import api from "../../api/axios";
@@ -22,38 +22,35 @@ import {
 import ImageCropper from "../../components/common/ImageCropper";
 
 const EmployeeProfile = () => {
-  const formRef = useRef(null);
   const { employeeId } = useParams();
-  const [cropFile, setCropFile] = useState(null);
+
+  const documentInputRef = useRef(null);
+
   const [employee, setEmployee] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const [cropFile, setCropFile] = useState(null);
   const [profilePic, setProfilePic] = useState(null);
   const [removeProfilePic, setRemoveProfilePic] = useState(false);
   const [preview, setPreview] = useState("");
-  // Employee Documents
+
   const [documents, setDocuments] = useState([]);
   const [documentName, setDocumentName] = useState("");
   const [documentFiles, setDocumentFiles] = useState([]);
+
   const [uploadingDocuments, setUploadingDocuments] = useState(false);
-  const documentInputRef = useRef(null);
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    phone: "",
-    presentAddress: "",
-    gender: "Other",
-  });
+  const [savingProfilePic, setSavingProfilePic] = useState(false);
+  const [deletingDocumentId, setDeletingDocumentId] = useState(null);
 
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: "",
     newPassword: "",
   });
+
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
-const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-
-const [confirmPassword, setConfirmPassword] = useState("");
-
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
 
   const fieldClass =
@@ -64,34 +61,26 @@ const [confirmPassword, setConfirmPassword] = useState("");
 
     const loadProfile = async () => {
       setLoading(true);
+
       try {
         const data = await getEmployeeProfile();
 
         if (!verifyEmployeeRoute(employeeId, data)) {
-          throw new Error(
-            "You are not authorized to view this profile."
-          );
+          throw new Error("You are not authorized to view this profile.");
         }
 
         if (cancelled) return;
 
         setEmployee(data);
         setDocuments(data.documents || []);
-        setForm({
-          name: data.name ?? "",
-          email: data.email ?? "",
-          phone: data.phone ?? "",
-          presentAddress: data.presentAddress ?? "",
-          gender: data.gender ?? "Other",
-        });
       } catch (err) {
-if (!cancelled) {
-  toast.error(
-    err.response?.data?.message ||
-      err.message ||
-      "Failed to load profile."
-  );
-}
+        if (!cancelled) {
+          toast.error(
+            err.response?.data?.message ||
+              err.message ||
+              "Failed to load profile."
+          );
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -104,125 +93,146 @@ if (!cancelled) {
     };
   }, [employeeId]);
 
-  const handleChange = (event) => {
-    const { name, value } = event.target;
+  useEffect(() => {
+    return () => {
+      if (preview) {
+        URL.revokeObjectURL(preview);
+      }
+    };
+  }, [preview]);
 
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
-  };
+  const serverUrl = api.defaults.baseURL?.replace(/\/api\/?$/, "");
 
-  const handleKeyboardNavigation = (event) => {
-  const navigationKeys = [
-    "ArrowUp",
-    "ArrowDown",
-    "ArrowLeft",
-    "ArrowRight",
-  ];
+  const imageUrl = preview
+    ? preview
+    : employee?.profilePic
+      ? employee.profilePic.startsWith("http")
+        ? employee.profilePic
+        : `${serverUrl}/uploads/${employee.profilePic}`
+      : "";
 
-  if (!navigationKeys.includes(event.key)) return;
+  // --------------------------------------------------
+  // PROFILE PICTURE
+  // --------------------------------------------------
 
-  const current = event.target;
+  const handleProfilePic = (event) => {
+    const file = event.target.files?.[0];
 
-  if (
-    current instanceof HTMLInputElement &&
-    ["text", "email", "password", "search", "tel", "url"].includes(
-      current.type
-    )
-  ) {
-    const start = current.selectionStart;
-    const end = current.selectionEnd;
+    if (!file) return;
 
-    if (
-      (event.key === "ArrowLeft" &&
-        (start > 0 || start !== end)) ||
-      (event.key === "ArrowRight" &&
-        (end < current.value.length || start !== end))
-    ) {
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select a valid image.");
+      event.target.value = "";
       return;
     }
-  }
 
-  if (
-    current instanceof HTMLSelectElement &&
-    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
-  ) {
-    return;
-  }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Image size must not exceed 5MB.");
+      event.target.value = "";
+      return;
+    }
 
-  const focusableElements = Array.from(
-    formRef.current?.querySelectorAll(
-      'input:not(:disabled), button:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
-    ) || []
-  ).filter(
-    (element) =>
-      element.getClientRects().length > 0 &&
-      element.getAttribute("aria-hidden") !== "true"
-  );
-
-  const currentIndex = focusableElements.indexOf(current);
-
-  if (currentIndex === -1) return;
-
-  const movingForward =
-    event.key === "ArrowDown" || event.key === "ArrowRight";
-
-  const movingBackward =
-    event.key === "ArrowUp" || event.key === "ArrowLeft";
-
-  if (movingForward && currentIndex < focusableElements.length - 1) {
-    event.preventDefault();
-    focusableElements[currentIndex + 1].focus();
-  } else if (movingBackward && currentIndex > 0) {
-    event.preventDefault();
-    focusableElements[currentIndex - 1].focus();
-  }
-};
-
-const handleProfilePic = (event) => {
-  const file = event.target.files?.[0];
-
-  if (!file) return;
-
-  if (!file.type.startsWith("image/")) {
-    toast.error("Please select a valid image.");
+    setCropFile(file);
     event.target.value = "";
-    return;
-  }
+  };
 
-  if (file.size > 5 * 1024 * 1024) {
-    toast.error("Image size must not exceed 5MB.");
-    event.target.value = "";
-    return;
-  }
+  const handleProfileImageCrop = (croppedFile) => {
+    if (preview) {
+      URL.revokeObjectURL(preview);
+    }
 
-  setCropFile(file);
-  event.target.value = "";
-};
+    setProfilePic(croppedFile);
+    setPreview(URL.createObjectURL(croppedFile));
+    setRemoveProfilePic(false);
+    setCropFile(null);
+  };
 
-const handleProfileImageCrop = (croppedFile) => {
-  setProfilePic(croppedFile);
-  setPreview(URL.createObjectURL(croppedFile));
-  setRemoveProfilePic(false);
-  setCropFile(null);
-};
-// Select Documents
-const handleDocumentSelect = (event) => {
-  const files = Array.from(event.target.files || []);
-  if (!files.length) return;
-  const allowedTypes = [
-    "application/pdf",
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/gif",
-    "image/bmp",
-    "image/tiff",
-  ];
+  const handleRemoveProfilePic = () => {
+    if (preview) {
+      URL.revokeObjectURL(preview);
+    }
 
-  const validFiles = files.filter((file) => {
-    const extension = file.name.split(".").pop().toLowerCase();
+    setPreview("");
+    setProfilePic(null);
+    setRemoveProfilePic(true);
+  };
+
+  const handleProfilePicSubmit = async () => {
+    if (savingProfilePic) return;
+
+    if (!profilePic && !removeProfilePic) {
+      toast.info("Please select or remove a profile picture first.");
+      return;
+    }
+
+    setSavingProfilePic(true);
+
+    const toastId = toast.loading("Submitting profile picture request...");
+
+    try {
+      const formData = new FormData();
+
+      if (profilePic) {
+        formData.append("profilePic", profilePic);
+        formData.append("profilePicAction", "UPDATE");
+      } else if (removeProfilePic) {
+        formData.append("profilePicAction", "REMOVE");
+      }
+
+      const response = await api.put(
+        "/employees/profile/me",
+        formData,
+        { withCredentials: true }
+      );
+
+      setProfilePic(null);
+      setRemoveProfilePic(false);
+
+      if (preview) {
+        URL.revokeObjectURL(preview);
+        setPreview("");
+      }
+
+      toast.update(toastId, {
+        render:
+          response.data.message ||
+          "Profile picture change request submitted for HR approval.",
+        type: "success",
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } catch (err) {
+      toast.update(toastId, {
+        render:
+          err.response?.data?.message ||
+          "Failed to submit profile picture request.",
+        type: "error",
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } finally {
+      setSavingProfilePic(false);
+    }
+  };
+
+  // --------------------------------------------------
+  // DOCUMENT UPLOAD REQUEST
+  // --------------------------------------------------
+
+  const handleDocumentSelect = (event) => {
+    const files = Array.from(event.target.files || []);
+
+    if (!files.length) return;
+
+    const allowedTypes = [
+      "application/pdf",
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+      "image/bmp",
+      "image/tiff",
+    ];
 
     const allowedExtensions = [
       "pdf",
@@ -235,261 +245,239 @@ const handleDocumentSelect = (event) => {
       "tif",
       "tiff",
     ];
-    return (
-      allowedTypes.includes(file.type) &&
-      allowedExtensions.includes(extension) &&
-      file.size <= 5 * 1024 * 1024
-    );
-  });
-  if (validFiles.length !== files.length) {
-    toast.error(
-      "Only PDF and supported image files up to 5MB are allowed."
-    );
-  }
-  setDocumentFiles((previous) => [ ...previous, ...validFiles, ]);
-  event.target.value = "";
-};
 
-// Remove Selected Document Before Upload
-const removeSelectedDocument = (index) => {
-  setDocumentFiles((previous) =>
-    previous.filter((_, i) => i !== index)
-  );
-};
+    const validFiles = files.filter((file) => {
+      const extension = file.name.split(".").pop().toLowerCase();
 
-// Upload Documents
-const handleDocumentUpload = async (event) => {
-  event.preventDefault();
-
-  if (uploadingDocuments) return;
-
-  if (!documentName.trim()) {
-    toast.error("Please enter a document name.");
-    return;
-  }
-
-  if (!documentFiles.length) {
-    toast.error("Please select at least one document.");
-    return;
-  }
-
-  if (documents.length + documentFiles.length > 20) {
-    toast.error("You can upload a maximum of 20 documents.");
-    return;
-  }
-
-  setUploadingDocuments(true);
-
-  const toastId = toast.loading("Uploading documents...");
-
-  try {
-    const formData = new FormData();
-
-    documentFiles.forEach((file) => {
-      formData.append("documentNames", documentName.trim());
-      formData.append("documents", file);
+      return (
+        allowedTypes.includes(file.type) &&
+        allowedExtensions.includes(extension) &&
+        file.size <= 5 * 1024 * 1024
+      );
     });
 
-    const response = await api.put(
-      "/employees/profile/me",
-      formData,
-      { withCredentials: true }
-    );
-
-    const updatedDocuments =
-      response.data.employee?.documents || [];
-
-    setEmployee(response.data.employee);
-    setDocuments(updatedDocuments);
-
-    setDocumentName("");
-    setDocumentFiles([]);
-
-    toast.update(toastId, {
-      render: response.data.message || "Documents uploaded successfully.",
-      type: "success",
-      isLoading: false,
-      autoClose: 3000,
-    });
-  } catch (err) {
-    console.error("Document Upload Error:", err.response?.data || err);
-
-    toast.update(toastId, {
-      render:
-        err.response?.data?.message ||
-        "Failed to upload documents.",
-      type: "error",
-      isLoading: false,
-      autoClose: 4000,
-    });
-  } finally {
-    setUploadingDocuments(false);
-  }
-};
-
-// Delete Uploaded Document
-const handleDeleteDocument = async (documentId) => {
-  if (!window.confirm("Are you sure you want to delete this document?")) { return; }
-  try {
-    const response = await api.delete( `/employees/profile/me/documents/${documentId}`, { withCredentials: true });
-    setDocuments((previous) => previous.filter((doc) => doc._id !== documentId));
-    toast.success(response.data.message || "Document deleted successfully.");
-  } catch (err) {
-    toast.error( err.response?.data?.message || "Failed to delete document.");
-  }
-};
-
-const handleSubmit = async (event) => {
-  event.preventDefault();
-
-  if (saving) return;
-
-  setSaving(true);
-
-  const toastId = toast.loading("Updating profile...");
-
-  try {
-    const formData = new FormData();
-
-    formData.append("name", form.name.trim());
-    formData.append("email", form.email.trim());
-    formData.append("phone", form.phone.trim());
-    formData.append("presentAddress", form.presentAddress.trim());
-    formData.append("gender", form.gender);
-if (profilePic) {
-  formData.append("profilePic", profilePic);
-}
-
-if (removeProfilePic) {
-  formData.append("removeProfilePic", "true");
-}
-
-    const response = await api.put(
-      "/employees/profile/me",
-      formData,
-      { withCredentials: true }
-    );
-
-    const updated = response.data.employee;
-
-    if (updated) {
-      setEmployee(updated);
-
-setForm({
-  name: updated.name ?? "",
-  email: updated.email ?? "",
-  phone: updated.phone ?? "",
-  presentAddress: updated.presentAddress ?? "",
-  gender: updated.gender ?? "Other",
-});
+    if (validFiles.length !== files.length) {
+      toast.error(
+        "Only PDF and supported image files up to 5MB are allowed."
+      );
     }
 
-setProfilePic(null);
-setRemoveProfilePic(false);
+    setDocumentFiles((previous) => [...previous, ...validFiles]);
 
-if (preview) {
-  URL.revokeObjectURL(preview);
-  setPreview("");
-}
+    event.target.value = "";
+  };
 
-    toast.update(toastId, {
-      render: response.data.message || "Profile updated successfully.",
-      type: "success",
-      isLoading: false,
-      autoClose: 3000,
-    });
-  } catch (err) {
-    toast.update(toastId, {
-      render:
-        err.response?.data?.message ||
-        "Failed to update profile.",
-      type: "error",
-      isLoading: false,
-      autoClose: 4000,
-    });
-  } finally {
-    setSaving(false);
-  }
-};
-const handlePasswordChange = async (event) => {
-  event.preventDefault();
+  const removeSelectedDocument = (index) => {
+    setDocumentFiles((previous) =>
+      previous.filter((_, i) => i !== index)
+    );
+  };
 
-  if (changingPassword) return;
+  const handleDocumentUpload = async (event) => {
+    event.preventDefault();
 
-  if (passwordForm.newPassword.length < 6) {
-    toast.error("New password must be at least 6 characters.");
-    return;
-  }
+    if (uploadingDocuments) return;
 
-  if (passwordForm.newPassword !== confirmPassword) {
-    toast.error("New password and confirm password do not match.");
-    return;
-  }
+    if (!documentName.trim()) {
+      toast.error("Please enter a document name.");
+      return;
+    }
 
-  setChangingPassword(true);
+    if (!documentFiles.length) {
+      toast.error("Please select at least one document.");
+      return;
+    }
 
-  const toastId = toast.loading("Updating password...");
+    if (documents.length + documentFiles.length > 20) {
+      toast.error("You can upload a maximum of 20 documents.");
+      return;
+    }
 
-  try {
-    const response = await api.patch(
-      `/employees/${employee?._id}/password`,
-      passwordForm,
-      { withCredentials: true }
+    setUploadingDocuments(true);
+
+    const toastId = toast.loading("Submitting document request...");
+
+    try {
+      const formData = new FormData();
+
+      const documentActions = documentFiles.map((file, index) => ({
+        action: "ADD",
+        fileIndex: index,
+        documentName: documentName.trim(),
+      }));
+
+      formData.append(
+        "documentActions",
+        JSON.stringify(documentActions)
+      );
+
+      documentFiles.forEach((file) => {
+        formData.append("documents", file);
+      });
+
+      const response = await api.put(
+        "/employees/profile/me",
+        formData,
+        { withCredentials: true }
+      );
+
+      setDocumentName("");
+      setDocumentFiles([]);
+
+      toast.update(toastId, {
+        render:
+          response.data.message ||
+          "Document upload request submitted for HR approval.",
+        type: "success",
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } catch (err) {
+      toast.update(toastId, {
+        render:
+          err.response?.data?.message ||
+          "Failed to submit document request.",
+        type: "error",
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } finally {
+      setUploadingDocuments(false);
+    }
+  };
+
+  // --------------------------------------------------
+  // DOCUMENT DELETE REQUEST
+  // --------------------------------------------------
+
+  const handleDeleteDocument = async (documentId) => {
+    const confirmed = window.confirm(
+      "Are you sure you want to send this document deletion request to HR?"
     );
 
-    setPasswordForm({
-      currentPassword: "",
-      newPassword: "",
-    });
+    if (!confirmed || deletingDocumentId) return;
 
-    setConfirmPassword("");
-    setShowNewPassword(false);
-    setShowConfirmPassword(false);
+    setDeletingDocumentId(documentId);
 
-    toast.update(toastId, {
-      render: response.data.message || "Password updated successfully.",
-      type: "success",
-      isLoading: false,
-      autoClose: 3000,
-    });
-  } catch (err) {
-    toast.update(toastId, {
-      render:
-        err.response?.data?.message ||
-        err.message ||
-        "Failed to change password.",
-      type: "error",
-      isLoading: false,
-      autoClose: 4000,
-    });
-  } finally {
-    setChangingPassword(false);
-  }
-};
+    const toastId = toast.loading("Submitting document deletion request...");
+
+    try {
+      const response = await api.delete(
+        `/employees/profile/me/documents/${documentId}`,
+        { withCredentials: true }
+      );
+
+      // HR approval না হওয়া পর্যন্ত document list থেকে remove হবে না।
+      toast.update(toastId, {
+        render:
+          response.data.message ||
+          "Document deletion request submitted for HR approval.",
+        type: "success",
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } catch (err) {
+      toast.update(toastId, {
+        render:
+          err.response?.data?.message ||
+          "Failed to submit document deletion request.",
+        type: "error",
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } finally {
+      setDeletingDocumentId(null);
+    }
+  };
+
+  // --------------------------------------------------
+  // PASSWORD CHANGE REQUEST
+  // --------------------------------------------------
+
+  const handlePasswordChange = async (event) => {
+    event.preventDefault();
+
+    if (changingPassword) return;
+
+    if (passwordForm.newPassword.length < 6) {
+      toast.error("New password must be at least 6 characters.");
+      return;
+    }
+
+    if (passwordForm.newPassword !== confirmPassword) {
+      toast.error("New password and confirm password do not match.");
+      return;
+    }
+
+    if (
+      passwordForm.currentPassword === passwordForm.newPassword
+    ) {
+      toast.error("New password must be different from current password.");
+      return;
+    }
+
+    setChangingPassword(true);
+
+    const toastId = toast.loading("Submitting password change request...");
+
+    try {
+      const response = await api.patch(
+        `/employees/${employee?._id}/password`,
+        passwordForm,
+        { withCredentials: true }
+      );
+
+      setPasswordForm({
+        currentPassword: "",
+        newPassword: "",
+      });
+
+      setConfirmPassword("");
+
+      setShowCurrentPassword(false);
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
+
+      toast.update(toastId, {
+        render:
+          response.data.message ||
+          "Password change request submitted for HR approval.",
+        type: "success",
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } catch (err) {
+      toast.update(toastId, {
+        render:
+          err.response?.data?.message ||
+          "Failed to submit password change request.",
+        type: "error",
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } finally {
+      setChangingPassword(false);
+    }
+  };
 
   if (loading) {
-    return (
-      <div className="p-6 text-black-500">
-        Loading profile...
-      </div>
-    );
+    return <div className="p-6 text-slate-500">Loading profile...</div>;
   }
 
-const serverUrl = api.defaults.baseURL?.replace(/\/api\/?$/, "");
-
-const imageUrl = preview ? preview : employee.profilePic ? employee.profilePic.startsWith("http") ? employee.profilePic : `${serverUrl}/uploads/${employee.profilePic}` : "";
+  if (!employee) {
+    return <div className="p-6 text-red-500">Profile not found.</div>;
+  }
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
       <div>
-        <h1 className="text-2xl font-bold text-black-900">
-          My Profile
-        </h1>
-        <p className="mt-1 text-sm text-black-500">
-          Manage your personal information and account password.
+        <h1 className="text-2xl font-bold text-slate-900">My Profile</h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Manage your personal information and submit changes for HR approval.
         </p>
       </div>
 
+      {/* PROFILE INFORMATION */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
         <div className="mb-6 flex flex-wrap items-center gap-4">
           <div className="relative flex h-20 w-20 items-center justify-center overflow-hidden rounded-full bg-indigo-50 text-indigo-600">
@@ -505,223 +493,188 @@ const imageUrl = preview ? preview : employee.profilePic ? employee.profilePic.s
           </div>
 
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-semibold text-black-900">
+            <h2 className="text-lg font-semibold text-slate-900">
               {employee.name}
             </h2>
-            <p className="text-sm text-black-500">
-              {employee.empId}
-            </p>
 
-            <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-indigo-600 hover:text-indigo-700">
-              <Camera size={16} />
-              Change picture
-              <input
-                type="file"
-                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                className="hidden"
-                onChange={handleProfilePic}
-              />
-            </label>
-            {(employee.profilePic || preview) && (
-  <button
-    type="button"
-    onClick={() => {
-      if (preview) {
-        URL.revokeObjectURL(preview);
-      }
+            <p className="text-sm text-slate-500">{employee.empId}</p>
 
-      setPreview("");
-      setProfilePic(null);
-      setRemoveProfilePic(true);
-    }}
-    className="ml-3 text-sm font-semibold text-red-600 hover:text-red-700"
-  >
-    Remove picture
-  </button>
-)}
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-indigo-600 hover:text-indigo-700">
+                <Camera size={16} />
+                Change picture
+
+                <input
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={handleProfilePic}
+                />
+              </label>
+
+              {(employee.profilePic || preview) && !removeProfilePic && (
+                <button
+                  type="button"
+                  onClick={handleRemoveProfilePic}
+                  className="text-sm font-semibold text-red-600 hover:text-red-700"
+                >
+                  Remove picture
+                </button>
+              )}
+            </div>
+
+            {(profilePic || removeProfilePic) && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-amber-700">
+                  <Clock3 size={13} className="mr-1 inline" />
+                  Waiting for HR approval
+                </span>
+
+                <button
+                  type="button"
+                  onClick={handleProfilePicSubmit}
+                  disabled={savingProfilePic}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+                >
+                  {savingProfilePic ? "Submitting..." : "Submit Request"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        <form
-  ref={formRef}
-  onSubmit={handleSubmit}
-  onKeyDown={handleKeyboardNavigation}
-  className="min-w-0 space-y-6"
->
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div>
-              <label className="text-sm font-medium text-black-700">
-                Employee ID
-              </label>
-              <input
-                value={employee.empId ?? ""}
-                disabled
-                className={`${fieldClass} bg-slate-50`}
-              />
-            </div>
-
-<div>
-  <label className="text-sm font-medium text-black-700">
-    Email
-  </label>
-  <input
-    name="email"
-    type="email"
-    value={form.email}
-    onChange={handleChange}
-    required
-    disabled
-    className={fieldClass}
-    placeholder="Enter email address"
-  />
-</div>
-
-            <div>
-              <label className="text-sm font-medium text-black-700">
-                Full name
-              </label>
-              <input
-                name="name"
-                value={form.name}
-                onChange={handleChange}
-                required
-                className={fieldClass}
-                disabled
-              />
-            </div>
-
-            <div>
-              <label className="text-sm font-medium text-black-700">
-                Phone
-              </label>
-              <input
-                name="phone"
-                value={form.phone}
-                onChange={handleChange}
-                required
-                className={fieldClass}
-                disabled
-              />
-            </div>
-
-            <div>
-              <label className="text-sm font-medium text-black-700">
-                Gender
-              </label>
-              <select
-                name="gender"
-                value={form.gender}
-                onChange={handleChange}
-                className={fieldClass}
-                disabled
-              >
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="text-sm font-medium text-black-700">
-                Department
-              </label>
-              <input
-                value={
-                  employee.departmentId?.departmentName ??
-                  "Not assigned"
-                }
-                disabled
-                className={`${fieldClass} bg-slate-50`}
-              />
-            </div>
-
-            <div>
-              <label className="text-sm font-medium text-black-700">
-                Role
-              </label>
-              <input
-                value={
-                  employee.roleId?.roleName ?? "Not assigned"
-                }
-                disabled
-                className={`${fieldClass} bg-slate-50`}
-              />
-            </div>
-
-            <div>
-              <label className="text-sm font-medium text-black-700">
-                Company
-              </label>
-              <input
-                value={
-                  employee.companyId?.companyName ?? "Not assigned"
-                }
-                disabled
-                className={`${fieldClass} bg-slate-50`}
-              />
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="text-sm font-medium text-black-700">
-                Present address
-              </label>
-              <textarea
-                name="presentAddress"
-                value={form.presentAddress}
-                onChange={handleChange}
-                rows={3}
-                required
-                className={fieldClass}
-                disabled
-              />
-            </div>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Employee ID
+            </label>
+            <input
+              value={employee.empId ?? ""}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
           </div>
 
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-            >
-              <Save size={17} />
-              {saving ? "Saving..." : "Save Changes"}
-            </button>
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Email
+            </label>
+            <input
+              value={employee.email ?? ""}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
           </div>
-        </form>
-            </section>
 
-      {/* Employee Documents */}
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Full name
+            </label>
+            <input
+              value={employee.name ?? ""}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
+          </div>
+
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Phone
+            </label>
+            <input
+              value={employee.phone ?? ""}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
+          </div>
+
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Gender
+            </label>
+            <input
+              value={employee.gender ?? "Other"}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
+          </div>
+
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Department
+            </label>
+            <input
+              value={employee.departmentId?.departmentName ?? "Not assigned"}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
+          </div>
+
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Role
+            </label>
+            <input
+              value={employee.roleId?.roleName ?? "Not assigned"}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
+          </div>
+
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Company
+            </label>
+            <input
+              value={employee.companyId?.companyName ?? "Not assigned"}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="text-sm font-medium text-slate-700">
+              Present address
+            </label>
+            <textarea
+              value={employee.presentAddress ?? ""}
+              rows={3}
+              disabled
+              className={`${fieldClass} bg-slate-50`}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* EMPLOYEE DOCUMENTS */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
         <div className="mb-5">
-          <h2 className="text-lg font-semibold text-black-900">
+          <h2 className="text-lg font-semibold text-slate-900">
             Employee Documents
           </h2>
 
-          <p className="mt-1 text-sm text-black-500">
-            Upload and manage your Aadhaar, PAN, certificates and other documents.
+          <p className="mt-1 text-sm text-slate-500">
+            Upload or request deletion of your documents. HR approval is required.
           </p>
         </div>
 
-        {/* Upload Form */}
         <form onSubmit={handleDocumentUpload} className="space-y-4">
           <div>
-            <label className="text-sm font-medium text-black-700">
+            <label className="text-sm font-medium text-slate-700">
               Document Name
             </label>
 
             <input
               type="text"
               value={documentName}
-              onChange={(event) =>
-                setDocumentName(event.target.value)
-              }
+              onChange={(event) => setDocumentName(event.target.value)}
               placeholder="e.g. Aadhaar Card, PAN Card, Passport"
               className={fieldClass}
             />
           </div>
 
           <div>
-            <label className="text-sm font-medium text-black-700">
+            <label className="text-sm font-medium text-slate-700">
               Select Documents
             </label>
 
@@ -751,7 +704,6 @@ const imageUrl = preview ? preview : employee.profilePic ? employee.profilePic.s
             </button>
           </div>
 
-          {/* Selected Files */}
           {documentFiles.length > 0 && (
             <div className="space-y-2">
               <p className="text-sm font-semibold text-slate-700">
@@ -800,237 +752,253 @@ const imageUrl = preview ? preview : employee.profilePic ? employee.profilePic.s
               className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
             >
               <Plus size={17} />
-
-              {uploadingDocuments
-                ? "Uploading..."
-                : "Upload Documents"}
+              {uploadingDocuments ? "Submitting..." : "Submit Upload Request"}
             </button>
           </div>
         </form>
 
-        
-{/* Existing Documents */}
-<div className="mt-7 border-t border-slate-200 pt-5">
-  <h3 className="mb-3 text-sm font-semibold text-slate-800">
-    Uploaded Documents ({documents.length})
-  </h3>
+        {/* EXISTING DOCUMENTS */}
+        <div className="mt-7 border-t border-slate-200 pt-5">
+          <h3 className="mb-3 text-sm font-semibold text-slate-800">
+            Uploaded Documents ({documents.length})
+          </h3>
 
-  {documents.length === 0 ? (
-    <div className="rounded-lg bg-slate-50 p-6 text-center">
-      <FileText
-        size={30}
-        className="mx-auto mb-2 text-slate-400"
-      />
-      <p className="text-sm text-slate-500">
-        No documents uploaded yet.
-      </p>
-    </div>
-  ) : (
-    <div className="space-y-3">
-      {documents.map((doc) => {
-        const documentUrl = doc.filePath?.startsWith("http")
-          ? doc.filePath
-          : `${serverUrl}/uploads/${doc.filePath}`;
-
-        const isPdf =
-          doc.originalName?.toLowerCase().endsWith(".pdf") ||
-          doc.filePath?.toLowerCase().endsWith(".pdf");
-
-        return (
-          <div
-            key={doc._id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <div className="rounded-lg bg-indigo-50 p-2 text-indigo-600">
-                <FileText size={21} />
-              </div>
-
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-slate-800">
-                  {doc.documentName || doc.originalName}
-                </p>
-
-                <p className="truncate text-xs text-slate-500">
-                  {doc.originalName}
-                </p>
-
-                <p className="text-xs text-slate-400">
-                  {doc.uploadedAt
-                    ? new Date(doc.uploadedAt).toLocaleDateString()
-                    : ""}
-                </p>
-              </div>
+          {documents.length === 0 ? (
+            <div className="rounded-lg bg-slate-50 p-6 text-center">
+              <FileText
+                size={30}
+                className="mx-auto mb-2 text-slate-400"
+              />
+              <p className="text-sm text-slate-500">
+                No documents uploaded yet.
+              </p>
             </div>
+          ) : (
+            <div className="space-y-3">
+              {documents.map((doc) => {
+                const documentUrl = doc.filePath?.startsWith("http")
+                  ? doc.filePath
+                  : `${serverUrl}/uploads/${doc.filePath}`;
 
-            <div className="flex shrink-0 items-center gap-4">
-              {/* View Document */}
-              <a
-                href={documentUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-600 hover:text-indigo-800"
-                title="View Document"
-              >
-                <Eye size={19} />
-                <span>View</span>
-              </a>
+                return (
+                  <div
+                    key={doc._id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="rounded-lg bg-indigo-50 p-2 text-indigo-600">
+                        <FileText size={21} />
+                      </div>
 
-              {/* Download Document */}
-              <a
-                href={documentUrl}
-                download={doc.originalName || "document"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 hover:text-emerald-800"
-                title="Download Document"
-              >
-                <Download size={19} />
-                <span>Download</span>
-              </a>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-800">
+                          {doc.documentName || doc.originalName}
+                        </p>
 
-              {/* Delete Document */}
-              <button
-                type="button"
-                onClick={() => handleDeleteDocument(doc._id)}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-red-500 hover:text-red-700"
-                title="Delete Document"
-              >
-                <Trash2 size={19} />
-                <span>Delete</span>
-              </button>
+                        <p className="truncate text-xs text-slate-500">
+                          {doc.originalName}
+                        </p>
+
+                        <p className="text-xs text-slate-400">
+                          {doc.uploadedAt
+                            ? new Date(doc.uploadedAt).toLocaleDateString()
+                            : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-4">
+                      <a
+                        href={documentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-600 hover:text-indigo-800"
+                      >
+                        <Eye size={19} />
+                        View
+                      </a>
+
+                      <a
+                        href={documentUrl}
+                        download={doc.originalName || "document"}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 hover:text-emerald-800"
+                      >
+                        <Download size={19} />
+                        Download
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDocument(doc._id)}
+                        disabled={deletingDocumentId === doc._id}
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-red-500 hover:text-red-700 disabled:opacity-50"
+                      >
+                        <Trash2 size={19} />
+                        {deletingDocumentId === doc._id
+                          ? "Sending..."
+                          : "Request Delete"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          </div>
-        );
-      })}
-    </div>
-  )}
-</div>
-
+          )}
+        </div>
       </section>
 
-      {/* Change Password */}
+      {/* CHANGE PASSWORD */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-7">
         <div className="mb-5 flex items-center gap-3">
           <div className="rounded-lg bg-indigo-50 p-2 text-indigo-600">
             <LockKeyhole size={21} />
           </div>
+
           <div>
-            <h2 className="text-lg font-semibold text-black-900">
+            <h2 className="text-lg font-semibold text-slate-900">
               Change Password
             </h2>
-            <p className="text-sm text-black-500">
-              Confirm your current password before changing it.
+
+            <p className="text-sm text-slate-500">
+              Your password will change only after HR approval.
             </p>
           </div>
         </div>
-<form
-  onSubmit={handlePasswordChange}
-  className="space-y-4"
->
-  <div>
-    <label className="text-sm font-medium text-black-700">
-      Current password
-    </label>
 
-    <input
-      type="password"
-      autoComplete="current-password"
-      value={passwordForm.currentPassword}
-      onChange={(event) =>
-        setPasswordForm((previous) => ({
-          ...previous,
-          currentPassword: event.target.value,
-        }))
-      }
-      required
-      className={fieldClass}
-    />
-  </div>
+        <form onSubmit={handlePasswordChange} className="space-y-4">
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Current password
+            </label>
 
-  {/* New Password */}
-  <div>
-    <label className="text-sm font-medium text-black-700">
-      New password
-    </label>
+            <div className="relative">
+              <input
+                type={showCurrentPassword ? "text" : "password"}
+                autoComplete="current-password"
+                value={passwordForm.currentPassword}
+                onChange={(event) =>
+                  setPasswordForm((previous) => ({
+                    ...previous,
+                    currentPassword: event.target.value,
+                  }))
+                }
+                required
+                className={`${fieldClass} pr-11`}
+              />
 
-    <div className="relative">
-      <input
-        type={showNewPassword ? "text" : "password"}
-        autoComplete="new-password"
-        minLength={6}
-        value={passwordForm.newPassword}
-        onChange={(event) =>
-          setPasswordForm((previous) => ({
-            ...previous,
-            newPassword: event.target.value,
-          }))
-        }
-        required
-        className={`${fieldClass} pr-11`}
-      />
+              <button
+                type="button"
+                onClick={() =>
+                  setShowCurrentPassword((previous) => !previous)
+                }
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-indigo-600"
+                aria-label={
+                  showCurrentPassword
+                    ? "Hide current password"
+                    : "Show current password"
+                }
+              >
+                {showCurrentPassword ? (
+                  <EyeOff size={19} />
+                ) : (
+                  <Eye size={19} />
+                )}
+              </button>
+            </div>
+          </div>
 
-      <button
-        type="button"
-        onClick={() => setShowNewPassword((previous) => !previous)}
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-indigo-600"
-        aria-label={showNewPassword ? "Hide new password" : "Show new password"}
-      >
-        {showNewPassword ? <EyeOff size={19} /> : <Eye size={19} />}
-      </button>
-    </div>
-  </div>
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              New password
+            </label>
 
-  {/* Confirm Password */}
-  <div>
-    <label className="text-sm font-medium text-black-700">
-      Confirm password
-    </label>
+            <div className="relative">
+              <input
+                type={showNewPassword ? "text" : "password"}
+                autoComplete="new-password"
+                minLength={6}
+                value={passwordForm.newPassword}
+                onChange={(event) =>
+                  setPasswordForm((previous) => ({
+                    ...previous,
+                    newPassword: event.target.value,
+                  }))
+                }
+                required
+                className={`${fieldClass} pr-11`}
+              />
 
-    <div className="relative">
-      <input
-        type={showConfirmPassword ? "text" : "password"}
-        autoComplete="new-password"
-        value={confirmPassword}
-        onChange={(event) => setConfirmPassword(event.target.value)}
-        required
-        className={`${fieldClass} pr-11`}
-      />
+              <button
+                type="button"
+                onClick={() =>
+                  setShowNewPassword((previous) => !previous)
+                }
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-indigo-600"
+                aria-label={
+                  showNewPassword ? "Hide new password" : "Show new password"
+                }
+              >
+                {showNewPassword ? (
+                  <EyeOff size={19} />
+                ) : (
+                  <Eye size={19} />
+                )}
+              </button>
+            </div>
+          </div>
 
-      <button
-        type="button"
-        onClick={() =>
-          setShowConfirmPassword((previous) => !previous)
-        }
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-indigo-600"
-        aria-label={
-          showConfirmPassword
-            ? "Hide confirm password"
-            : "Show confirm password"
-        }
-      >
-        {showConfirmPassword ? (
-          <EyeOff size={19} />
-        ) : (
-          <Eye size={19} />
-        )}
-      </button>
-    </div>
-  </div>
+          <div>
+            <label className="text-sm font-medium text-slate-700">
+              Confirm password
+            </label>
 
-  <div className="flex justify-end">
-    <button
-      type="submit"
-      disabled={changingPassword}
-      className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-    >
-      {changingPassword
-        ? "Updating..."
-        : "Update Password"}
-    </button>
-  </div>
-</form>
+            <div className="relative">
+              <input
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                required
+                className={`${fieldClass} pr-11`}
+              />
+
+              <button
+                type="button"
+                onClick={() =>
+                  setShowConfirmPassword((previous) => !previous)
+                }
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-indigo-600"
+                aria-label={
+                  showConfirmPassword
+                    ? "Hide confirm password"
+                    : "Show confirm password"
+                }
+              >
+                {showConfirmPassword ? (
+                  <EyeOff size={19} />
+                ) : (
+                  <Eye size={19} />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={changingPassword}
+              className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              {changingPassword
+                ? "Submitting..."
+                : "Submit Password Request"}
+            </button>
+          </div>
+        </form>
       </section>
+
       <ImageCropper
         file={cropFile}
         onCancel={() => setCropFile(null)}

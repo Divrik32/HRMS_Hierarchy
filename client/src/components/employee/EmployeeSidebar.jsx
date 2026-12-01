@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-
 import {
   Menu,
   LayoutDashboard,
   User,
   FolderKanban,
   ClipboardList,
+  FileSpreadsheet,
   CalendarDays,
   CalendarPlus,
   CheckCircle2,
@@ -15,7 +15,6 @@ import {
   LogOut,
   X,
 } from "lucide-react";
-
 import api from "../../api/axios";
 
 // =========================================
@@ -237,44 +236,86 @@ const EmployeeSidebar = ({ open, employee, onLogout, setSidebarOpen }) => {
               },
             ]
           : []),
+        ...(isHR
+        ? [
+            {
+              label: "All Employees Timesheet Reports",
+              path: `${basePath}/all-employees-timesheet-reports`,
+              icon: FileSpreadsheet,
+            },
+          ]
+        : []),
       ],
     },
+{
+  id: "attendance",
+  label: "Attendance & Holidays",
+  icon: CalendarDays,
+  children: [
     {
-      id: "attendance",
-      label: "Attendance & Holidays",
+      label: "My Attendance",
+      path: `${basePath}/attendance`,
       icon: CalendarDays,
-      children: [
-        {
-          label: "My Attendance",
-          path: `${basePath}/attendance`,
-          icon: CalendarDays,
-        },
-      ],
-    },
-    {
-      id: "leaves",
-      label: "Leaves",
-      icon: CalendarPlus,
-      children: [
-        {
-          label: "My Leaves",
-          path: `${basePath}/leaves`,
-          icon: CalendarDays,
-          end: true,
-        },
-        // Leave Approvals
-        ...(hasPendingLeaveApprovals
-          ? [
-              {
-                label: "Leave Approvals",
-                path: `${basePath}/leave-approvals`,
-                icon: CheckCircle2,
-              },
-            ]
-          : []),
-      ],
     },
 
+    // HR Only - Holiday Creation
+    ...(isHR
+      ? [
+          {
+            label: "Create Holidays",
+            path: `${basePath}/hr-holidays-creation`,
+            icon: CalendarPlus,
+          },
+        ]
+      : []),
+  ],
+},
+{
+  id: "leaves",
+  label: "Leaves",
+  icon: CalendarPlus,
+  children: [
+    {
+      label: "My Leaves",
+      path: `${basePath}/leaves`,
+      icon: CalendarDays,
+      end: true,
+    },
+
+    // Leave Approvals - HR ছাড়া যাদের pending approval আছে
+    ...(!isHR && hasPendingLeaveApprovals
+      ? [
+          {
+            label: "Leave Approvals",
+            path: `${basePath}/leave-approvals`,
+            icon: CheckCircle2,
+          },
+        ]
+      : []),
+
+    // All Employee Leave Reports - HR Only
+    ...(isHR
+      ? [
+          {
+            label: "All Employee Leave Reports",
+            path: `${basePath}/all-employee-leave-reports`,
+            icon: FileSpreadsheet,
+          },
+        ]
+      : []),
+  ],
+},
+    // Update Profile Requests - HR Only
+    ...(isHR
+      ? [
+          {
+            id: "update-profile-requests",
+            label: "Update Profile Requests",
+            path: `${basePath}/update-profile-requests`,
+            icon: User,
+          },
+        ]
+      : []),
     // Tickets - HR Only
     ...(isHR
       ? [

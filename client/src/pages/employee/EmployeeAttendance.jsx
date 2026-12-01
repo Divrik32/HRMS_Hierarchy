@@ -235,6 +235,43 @@ const getDisplayStatus = (attendance) => {
   return "Not Checked In";
 };
 
+const getCheckInMinutes = (checkIn) => {
+  if (!checkIn) return null;
+
+  // Time-only value: "10:30" or "10:30:00"
+  if (typeof checkIn === "string") {
+    const timeMatch = checkIn.match(/^(\d{1,2}):(\d{2})/);
+
+    if (timeMatch) {
+      return (
+        Number(timeMatch[1]) * 60 +
+        Number(timeMatch[2])
+      );
+    }
+  }
+
+  const date = new Date(checkIn);
+
+  if (Number.isNaN(date.getTime())) return null;
+
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+
+  const hour = Number(
+    parts.find((part) => part.type === "hour")?.value
+  );
+
+  const minute = Number(
+    parts.find((part) => part.type === "minute")?.value
+  );
+
+  return hour * 60 + minute;
+};
+
 // =========================================
 // MY APPROVED LEAVE HELPERS (NORMAL EMPLOYEE)
 // =========================================
@@ -903,7 +940,58 @@ const checkOutInProgressRef = useRef(false);
   // Key format: employeeMongoId_YYYY-MM-DD
   // Value: "Full Day" / "Half Day"
   const [approvedLeaveDates, setApprovedLeaveDates] = useState({});
+  const getApprovedLeaveType = (employee, dateKey) => {
+  const employeeId =
+    employee?._id ||
+    employee?.employeeId?._id;
 
+  if (!employeeId || !dateKey) return null;
+
+  return approvedLeaveDates[`${employeeId}_${dateKey}`] || null;
+};
+const getSingleDateStatus = (employee, attendance, dateKey) => {
+  // Approved Leave
+  const leaveType = getApprovedLeaveType(employee, dateKey);
+
+  if (leaveType) return "Planned Leave";
+
+  // No Check In
+  if (!attendance?.checkIn) {
+    if (dateKey < today) {
+      return "Unplanned Leave / Absent";
+    }
+
+    if (dateKey === today) {
+      const nowParts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(new Date());
+
+      const currentMinutes =
+        Number(nowParts.find((p) => p.type === "hour")?.value) * 60 +
+        Number(nowParts.find((p) => p.type === "minute")?.value);
+
+      if (currentMinutes >= 720) {
+        return "Unplanned Leave / Absent";
+      }
+    }
+
+    return "Not Checked In";
+  }
+
+  // Check In Time
+  const checkInMinutes = getCheckInMinutes(attendance.checkIn);
+
+  if (checkInMinutes === null) return "Not Checked In";
+
+  if (checkInMinutes <= 630) return "On Time";
+
+  if (checkInMinutes < 720) return "Late";
+
+  return "Unplanned Leave / Absent";
+};
   // Normal employee: own approved leaves
   // Key format: YYYY-MM-DD
   // Value: { dayType, leaveType, paidDays, unpaidDays }
@@ -1672,14 +1760,6 @@ const handleCheckIn = async () => {
 
   const isCompanyHoliday = (dateKey) =>
     companyHolidayDates.includes(dateKey);
-
-  const getApprovedLeaveType = (employee, dateKey) => {
-    const employeeId = getEmployeeMongoId(employee);
-
-    if (!employeeId || !dateKey) return "";
-
-    return approvedLeaveDates[`${employeeId}_${dateKey}`] || "";
-  };
 
   const getMatrixDateClasses = (dateKey) => {
     if (isSunday(dateKey)) {
@@ -2660,126 +2740,167 @@ const handleCheckIn = async () => {
                 </div>
               ) : (
                 <DualScrollTable maxHeight="68vh">
-                  <table className="w-full min-w-[1050px] border-separate border-spacing-0 text-left text-sm">
-                    <thead>
-                      <tr>
-                        {[
-                          "Employee",
-                          "Employee ID",
-                          "Attendance Date",
-                          "Department",
-                          "Check In",
-                          "Check Out",
-                          "Status",
-                        ].map((heading, index) => (
-                          <th
-                            key={heading}
-                            className={`sticky top-0 border-b border-slate-200 bg-slate-50 px-5 py-3.5 text-xs font-semibold tracking-wide text-slate-500 ${
-                              index === 0
-                                ? "left-0 z-30"
-                                : "z-20"
-                            }`}
-                          >
-                            {heading}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
+                  <table className="w-full min-w-[1150px] border-separate border-spacing-0 text-left text-sm">
+                    
+<thead>
+  <tr>
+    {[
+      "Employee",
+      "Employee ID",
+      "Attendance Date",
+      "Department",
+      "Check In",
+      "Check Out",
+      "Duration",
+      "Status",
+    ].map((heading, index) => (
+      <th
+        key={heading}
+        className={`sticky top-0 border-b border-slate-200 bg-slate-50 px-5 py-3.5 text-xs font-semibold tracking-wide text-slate-500 ${
+          index === 0
+            ? "left-0 z-30"
+            : "z-20"
+        }`}
+      >
+        {heading}
+      </th>
+    ))}
+  </tr>
+</thead>
 
-                    <tbody>
-                      {filteredCompanyAttendance.map(
-                        (record, index) => {
-                          const employee = record.employee;
+<tbody>
+  {filteredCompanyAttendance.map((record, index) => {
+    const employee = record.employee;
 
-                          const attendance =
-                            record.attendance ||
-                            (record.checkIn || record.checkOut
-                              ? record
-                              : null);
+    const attendance =
+      record.attendance ||
+      (record.checkIn || record.checkOut ? record : null);
 
-                          const attendanceDate =
-                            record.attendanceDate ||
-                            record.date ||
-                            selectedDate;
+    const attendanceDate =
+      record.attendanceDate ||
+      record.date ||
+      selectedDate;
 
-                          const status = getDisplayStatus(attendance);
+    const status = getSingleDateStatus(
+      employee,
+      attendance,
+      attendanceDate
+    );
 
-                          return (
-                            <tr
-                              key={`${employee?._id || index}-${index}`}
-                              className="group"
-                            >
-                              <td className="sticky left-0 z-10 border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
-                                <div className="flex items-center gap-3">
-                                  <Avatar name={employee?.name} />
+    const duration = getDuration(
+      attendance?.checkIn,
+      attendance?.checkOut
+    );
 
-                                  <div className="min-w-0">
-                                    <p className="truncate font-semibold text-slate-800">
-                                      {getEmployeeName(employee)}
-                                    </p>
+    return (
+      <tr
+        key={`${employee?._id || index}-${index}`}
+        className="group"
+      >
+        {/* EMPLOYEE */}
+        <td className="sticky left-0 z-10 border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
+          <div className="flex items-center gap-3">
+            <Avatar name={employee?.name} />
 
-                                    {employee?.email && (
-                                      <p className="truncate text-xs text-slate-500">
-                                        {employee.email}
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                              </td>
+            <div className="min-w-0">
+              <p className="truncate font-semibold text-slate-800">
+                {getEmployeeName(employee)}
+              </p>
 
-                              <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
-                                <span className="inline-flex rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-600">
-                                  {getEmployeeId(employee)}
-                                </span>
-                              </td>
+              {employee?.email && (
+                <p className="truncate text-xs text-slate-500">
+                  {employee.email}
+                </p>
+              )}
+            </div>
+          </div>
+        </td>
 
-                              <td className="border-b border-slate-100 bg-white px-5 py-3.5 text-slate-600 group-hover:bg-blue-50/60">
-                                <span className="inline-flex items-center gap-2">
-                                  <CalendarDays
-                                    size={14}
-                                    className="text-slate-400"
-                                  />
-                                  {formatDate(attendanceDate)}
-                                </span>
-                              </td>
+        {/* EMPLOYEE ID */}
+        <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
+          <span className="inline-flex rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-600">
+            {getEmployeeId(employee)}
+          </span>
+        </td>
 
-                              <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
-                                {employee?.departmentId?.departmentName ? (
-                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700 ring-1 ring-inset ring-violet-100">
-                                    <Building2 size={12} />
-                                    {employee.departmentId.departmentName}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-300">—</span>
-                                )}
-                              </td>
+        {/* ATTENDANCE DATE */}
+        <td className="border-b border-slate-100 bg-white px-5 py-3.5 text-slate-600 group-hover:bg-blue-50/60">
+          <span className="inline-flex items-center gap-2">
+            <CalendarDays
+              size={14}
+              className="text-slate-400"
+            />
+            {formatDate(attendanceDate)}
+          </span>
+        </td>
 
-                              <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
-                                {renderEditableTime(
-                                  employee,
-                                  attendanceDate,
-                                  attendance,
-                                  "in"
-                                )}
-                              </td>
+        {/* DEPARTMENT */}
+        <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
+          {employee?.departmentId?.departmentName ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700 ring-1 ring-inset ring-violet-100">
+              <Building2 size={12} />
+              {employee.departmentId.departmentName}
+            </span>
+          ) : (
+            <span className="text-slate-300">—</span>
+          )}
+        </td>
 
-                              <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
-                                {renderEditableTime(
-                                  employee,
-                                  attendanceDate,
-                                  attendance,
-                                  "out"
-                                )}
-                              </td>
+        {/* CHECK IN */}
+        <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
+          {renderEditableTime(
+            employee,
+            attendanceDate,
+            attendance,
+            "in"
+          )}
+        </td>
 
-                              <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
-                                <StatusBadge status={status} />
-                              </td>
-                            </tr>
-                          );
-                        }
-                      )}
-                    </tbody>
+        {/* CHECK OUT */}
+        <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
+          {renderEditableTime(
+            employee,
+            attendanceDate,
+            attendance,
+            "out"
+          )}
+        </td>
+
+        {/* DURATION */}
+        <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
+          {duration === "—" ? (
+            <span className="text-slate-300">—</span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-700 ring-1 ring-inset ring-slate-200">
+              <Clock size={12} />
+              {duration}
+            </span>
+          )}
+        </td>
+
+        {/* STATUS */}
+        <td className="border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
+          <span
+            className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ${
+              status === "On Time"
+                ? "bg-emerald-100 text-emerald-700"
+                : status === "Late"
+                  ? "bg-amber-100 text-amber-700"
+                  : status === "Planned Leave"
+                    ? "bg-blue-100 text-blue-700"
+                    : status === "Unplanned Leave / Absent"
+                      ? "bg-rose-100 text-rose-700"
+                      : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {status}
+          </span>
+        </td>
+      </tr>
+    );
+  })}
+</tbody>
+
                   </table>
                 </DualScrollTable>
               )
