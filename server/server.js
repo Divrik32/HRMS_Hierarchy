@@ -20,9 +20,11 @@ import roleHierarchyRoutes from "./routes/roleHierarchyRoutes.js";
 import absentRoutes from "./routes/absentRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import compOffRoutes from "./routes/compOffRoutes.js";
+import dashboardRoutes from "./routes/dashboardRoutes.js";
 import { startWeeklyTimesheetReminderCron } from "./services/weeklyTimesheetReminder.js";
 import { startLeaveAccrualJob } from "./jobs/leaveAccrualJob.js";
 import { createPersonalProjectsForAllCompanies } from "./scripts/createPersonalProjects.js";
+import { seedLastWeekTimesheets } from "./scripts/seedLastWeekTimesheets.js";
 dotenv.config();
 
 dns.setServers(["1.1.1.1", "8.8.8.8"]);
@@ -70,7 +72,7 @@ app.use("/api/role-hierarchy", roleHierarchyRoutes);
 app.use("/api/absent", absentRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/comp-off", compOffRoutes);
-
+app.use("/api/dashboard", dashboardRoutes);
 // Test route
 app.get("/", (req, res) => {
   res.json({
@@ -85,6 +87,7 @@ const startServer = async () => {
   try {
     await connectDB();
     // await createPersonalProjectsForAllCompanies();
+    // await seedLastWeekTimesheets();
     await startLeaveAccrualJob();
     app.listen(PORT, () => {
       console.log(`HRMS Server running on port ${PORT}`);

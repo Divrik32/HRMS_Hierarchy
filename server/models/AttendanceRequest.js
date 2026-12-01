@@ -30,6 +30,11 @@ const attendanceRequestSchema = new mongoose.Schema(
       enum: ["Pending", "Done"],
       default: "Pending",
     },
+
+    isSubmitted: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

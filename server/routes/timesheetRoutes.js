@@ -17,6 +17,7 @@ import {
   editTimesheet,
   getMyTimesheetWeeklyStatus,
   respondToRejection,
+  getLastWeekEmployeeWorkSummary,
 } from "../controllers/timesheetController.js";
 
 import employeeOrSuperAdminAuth from "../middleware/employeeOrSuperAdminAuth.js";
@@ -122,7 +123,11 @@ router.patch(
   employeeAuth,
   resumeTask
 );
-
+// Last week employee-wise working hours and status
+router.get(
+  "/last-week-employee-work-summary",employeeAuth,
+  getLastWeekEmployeeWorkSummary
+);
 // =========================================
 // DAILY EFFICIENCY GRAPH
 // =========================================

@@ -7,6 +7,7 @@ import {
   updateHoliday,
   deleteHoliday,
   deleteMultipleHolidays,
+  getCompanyAllHolidays,
 } from "../controllers/holidayController.js";
 import employeeOrSuperAdminAuth from "../middleware/employeeOrSuperAdminAuth.js";
 import superAdminCompanyAuth from "../middleware/superAdminCompanyAuth.js";
@@ -45,6 +46,20 @@ router.delete(
   "/:companyId/holiday/:holidayId",
   employeeOrSuperAdminAuth,
   deleteHoliday
+);
+
+// Employee: All company holidays
+router.get(
+  "/employee/all",
+  employeeAuth,
+  getCompanyAllHolidays
+);
+
+// Super Admin: All company holidays
+router.get(
+  "/company/:companyId/all",
+  superAdminCompanyAuth,
+  getCompanyAllHolidays
 );
 
 export default router;

@@ -1540,3 +1540,151 @@ export const getMyLeaveBalance = async (req, res) => {
     });
   }
 };
+
+// =====================================================
+// GET CURRENT YEAR COMPANY LEAVE SUMMARY
+// Counts approved leave days by leave type
+// =====================================================
+
+export const getCompanyCurrentYearLeaveSummary = async (req, res) => {
+  try {
+    const companyId = getCompanyId(req);
+
+    if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
+      return sendError(res, 400, "Invalid company ID.");
+    }
+
+    // Current year according to IST
+    const currentYear = new Date().toLocaleString("en-US", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+    });
+
+    const startDate = new Date(
+      `${currentYear}-01-01T00:00:00+05:30`
+    );
+
+    const endDate = new Date(
+      `${Number(currentYear) + 1}-01-01T00:00:00+05:30`
+    );
+
+    const summary = await LeaveRequest.aggregate([
+      {
+        $match: {
+          companyId: new mongoose.Types.ObjectId(companyId),
+          status: "Approved",
+        },
+      },
+      {
+        $unwind: "$leaveDates",
+      },
+      {
+        $match: {
+          "leaveDates.date": {
+            $gte: startDate,
+            $lt: endDate,
+          },
+        },
+      },
+      {
+        $group: {
+          _id: "$_id",
+
+          leaveType: {
+            $first: "$leaveType",
+          },
+
+          unpaidDays: {
+            $first: {
+              $ifNull: ["$unpaidDays", 0],
+            },
+          },
+
+          leaveDays: {
+            $sum: {
+              $cond: [
+                { $eq: ["$leaveDates.dayType", "Half Day"] },
+                0.5,
+                1,
+              ],
+            },
+          },
+        },
+      },
+      {
+        $group: {
+          _id: "$leaveType",
+
+          totalDays: {
+            $sum: {
+              $cond: [
+                {
+                  $or: [
+                    { $eq: ["$leaveType", null] },
+                    { $eq: ["$leaveType", ""] },
+                    { $eq: ["$leaveType", "Unpaid Leave"] },
+                  ],
+                },
+                "$unpaidDays",
+                "$leaveDays",
+              ],
+            },
+          },
+        },
+      },
+    ]);
+
+    const result = {
+      year: Number(currentYear),
+      casualLeave: 0,
+      sickLeave: 0,
+      paidLeave: 0,
+      unpaidLeave: 0,
+      compOff: 0,
+      totalLeaveDays: 0,
+    };
+
+    summary.forEach((item) => {
+      switch (item._id) {
+        case "Casual Leave":
+          result.casualLeave = item.totalDays;
+          break;
+
+        case "Sick Leave":
+          result.sickLeave = item.totalDays;
+          break;
+
+        case "Paid Leave":
+          result.paidLeave = item.totalDays;
+          break;
+
+        case "Comp-Off":
+          result.compOff = item.totalDays;
+          break;
+
+        case "Unpaid Leave":
+        case null:
+        case "":
+          result.unpaidLeave = item.totalDays;
+          break;
+      }
+    });
+
+    result.totalLeaveDays =
+      result.casualLeave +
+      result.sickLeave +
+      result.paidLeave +
+      result.unpaidLeave +
+      result.compOff;
+
+    return res.status(200).json({
+      success: true,
+      message: "Current year leave summary fetched successfully.",
+      data: result,
+    });
+  } catch (error) {
+    console.error("Get Company Current Year Leave Summary Error:", error);
+
+    return sendError(res, 500, error.message);
+  }
+};

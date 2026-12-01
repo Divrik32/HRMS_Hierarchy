@@ -199,6 +199,7 @@ const isFutureDate = (dateString) => {
 // POST /api/holidays/:companyId
 // =====================================================
 
+
 export const createHolidays = async (req, res) => {
   try {
     const access = await checkHolidayAccess(req);
@@ -228,6 +229,12 @@ export const createHolidays = async (req, res) => {
       });
     }
 
+    const allowedHolidayTypes = [
+      "Government",
+      "Company",
+      "Optional",
+    ];
+
     const preparedHolidays = [];
     const seenDates = new Set();
 
@@ -236,12 +243,26 @@ export const createHolidays = async (req, res) => {
         item.holidayName || ""
       ).trim();
 
-      const dateString = String(item.date || "").trim();
+      const dateString = String(
+        item.date || ""
+      ).trim();
+
+      const holidayType = String(
+        item.holidayType || ""
+      ).trim();
 
       if (!holidayName) {
         return res.status(400).json({
           success: false,
           message: "Holiday name is required.",
+        });
+      }
+
+      if (!allowedHolidayTypes.includes(holidayType)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Holiday type must be Government, Company, or Optional.",
         });
       }
 
@@ -257,7 +278,8 @@ export const createHolidays = async (req, res) => {
       if (!isFutureDate(dateString)) {
         return res.status(400).json({
           success: false,
-          message: `Holiday cannot be created for today or a past date: ${dateString}`,
+          message:
+            `Holiday cannot be created for today or a past date: ${dateString}`,
         });
       }
 
@@ -274,14 +296,15 @@ export const createHolidays = async (req, res) => {
         companyId,
         holidayName,
         date,
-        description: String(item.description || "").trim(),
+        holidayType,
         createdBy: access.userId,
         createdByRole: access.userType,
       });
     }
 
-    // Check dates already marked as holidays
-    const dates = preparedHolidays.map((item) => item.date);
+    const dates = preparedHolidays.map(
+      (item) => item.date
+    );
 
     const existingHolidays = await Holiday.find({
       companyId,
@@ -289,13 +312,14 @@ export const createHolidays = async (req, res) => {
     }).select("date");
 
     if (existingHolidays.length > 0) {
-      const existingDates = existingHolidays.map((item) =>
-        item.date.toISOString().slice(0, 10)
+      const existingDates = existingHolidays.map(
+        (item) => item.date.toISOString().slice(0, 10)
       );
 
       return res.status(409).json({
         success: false,
-        message: "Some selected dates are already marked as holidays.",
+        message:
+          "Some selected dates are already marked as holidays.",
         existingDates,
       });
     }
@@ -307,16 +331,19 @@ export const createHolidays = async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: `${createdHolidays.length} holiday(s) created successfully.`,
+      message:
+        `${createdHolidays.length} holiday(s) created successfully.`,
       holidays: createdHolidays,
     });
+
   } catch (error) {
     console.error("Create Holidays Error:", error);
 
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
-        message: "One or more selected dates are already marked as holidays.",
+        message:
+          "One or more selected dates are already marked as holidays.",
       });
     }
 
@@ -327,6 +354,7 @@ export const createHolidays = async (req, res) => {
     });
   }
 };
+
 
 
 // =====================================================
@@ -484,12 +512,83 @@ export const getHolidayById = async (req, res) => {
   }
 };
 
+// =====================================================
+//  NEW. GET ALL HOLIDAYS OF A COMPANY
+// GET /api/holidays/:companyId/all
+// No date range or year filter
+// =====================================================
+
+export const getCompanyAllHolidays = async (req, res) => {
+  try {
+    const user = getUser(req);
+    const userId = getUserId(req);
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+    }
+
+    let companyId;
+
+    // Employee: company comes from authenticated employee record
+    if (!isSuperAdmin(req)) {
+      const employee = await Employee.findById(userId)
+        .select("companyId status");
+
+      if (!employee || employee.status !== "active") {
+        return res.status(403).json({
+          success: false,
+          message: "Employee account is not active.",
+        });
+      }
+
+      companyId = String(employee.companyId);
+    } else {
+      companyId = getId(
+        req.params.companyId ||
+        req.query.companyId ||
+        user.companyId
+      );
+    }
+
+    if (!validateCompanyId(companyId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid company ID.",
+      });
+    }
+
+    // Fetch every holiday, regardless of year or date range
+    const holidays = await Holiday.find({
+      companyId,
+    })
+      .sort({ date: 1 })
+      .populate("createdBy", "name email");
+
+    return res.status(200).json({
+      success: true,
+      total: holidays.length,
+      holidays,
+    });
+
+  } catch (error) {
+    console.error("Get All Company Holidays Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch all company holidays.",
+      error: error.message,
+    });
+  }
+};
+
 
 // =====================================================
 // 4. UPDATE HOLIDAY
 // PATCH /api/holidays/:companyId/holiday/:holidayId
 // =====================================================
-
 export const updateHoliday = async (req, res) => {
   try {
     const access = await checkHolidayAccess(req);
@@ -526,7 +625,17 @@ export const updateHoliday = async (req, res) => {
       });
     }
 
-    const { holidayName, date, description } = req.body;
+    const {
+      holidayName,
+      date,
+      holidayType,
+    } = req.body;
+
+    const allowedHolidayTypes = [
+      "Government",
+      "Company",
+      "Optional",
+    ];
 
     if (holidayName !== undefined) {
       const name = String(holidayName).trim();
@@ -541,8 +650,23 @@ export const updateHoliday = async (req, res) => {
       holiday.holidayName = name;
     }
 
+    if (holidayType !== undefined) {
+      const type = String(holidayType).trim();
+
+      if (!allowedHolidayTypes.includes(type)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Holiday type must be Government, Company, or Optional.",
+        });
+      }
+
+      holiday.holidayType = type;
+    }
+
     if (date !== undefined) {
       const dateString = String(date).trim();
+
       const normalizedDate = normalizeDate(dateString);
 
       if (!normalizedDate) {
@@ -555,7 +679,8 @@ export const updateHoliday = async (req, res) => {
       if (!isFutureDate(dateString)) {
         return res.status(400).json({
           success: false,
-          message: "Holiday cannot be moved to today or a past date.",
+          message:
+            "Holiday cannot be moved to today or a past date.",
         });
       }
 
@@ -568,15 +693,12 @@ export const updateHoliday = async (req, res) => {
       if (existingHoliday) {
         return res.status(409).json({
           success: false,
-          message: "Another holiday already exists on this date.",
+          message:
+            "Another holiday already exists on this date.",
         });
       }
 
       holiday.date = normalizedDate;
-    }
-
-    if (description !== undefined) {
-      holiday.description = String(description).trim();
     }
 
     await holiday.save();
@@ -586,13 +708,15 @@ export const updateHoliday = async (req, res) => {
       message: "Holiday updated successfully.",
       holiday,
     });
+
   } catch (error) {
     console.error("Update Holiday Error:", error);
 
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
-        message: "A holiday already exists on this date.",
+        message:
+          "A holiday already exists on this date.",
       });
     }
 
@@ -603,7 +727,6 @@ export const updateHoliday = async (req, res) => {
     });
   }
 };
-
 
 // =====================================================
 // 5. DELETE SINGLE HOLIDAY

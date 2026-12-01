@@ -3,6 +3,7 @@ import Timesheet from "../models/TimesheetModel.js";
 import Project from "../models/Project.js";
 import Employee from "../models/Employee.js";
 import Role from "../models/Role.js";
+import Holiday from "../models/Holiday.js";
 
 // =====================================================
 // COMMON HELPERS
@@ -2711,6 +2712,448 @@ export const syncCompletedDrafts = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to sync completed timesheet drafts.",
+    });
+  }
+};
+
+
+// =====================================================
+// LAST WEEK EMPLOYEE-WISE DAILY WORKING HOURS & STATUS
+// Monday - Saturday
+// Excludes Rejected Timesheets
+// Timezone: Asia/Kolkata
+// =====================================================
+
+export const getLastWeekEmployeeWorkSummary = async (req, res) => {
+  try {
+    if (!isSuperAdmin(req) && !isEmployee(req)) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to view this report.",
+      });
+    }
+
+    const companyId = getCompanyId(req);
+
+    if (!isValidObjectId(companyId)) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid company ID is required.",
+      });
+    }
+
+    // =========================================
+    // GET CURRENT DATE IN IST
+    // =========================================
+
+    const getISTDateString = (date) => {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(date);
+
+      const values = {};
+
+      parts.forEach((part) => {
+        values[part.type] = part.value;
+      });
+
+      return `${values.year}-${values.month}-${values.day}`;
+    };
+
+    const todayString = getISTDateString(new Date());
+
+    const today = new Date(`${todayString}T00:00:00.000Z`);
+
+    // =========================================
+    // CURRENT WEEK MONDAY
+    // =========================================
+
+    const currentMonday = new Date(today);
+
+    const day = currentMonday.getUTCDay();
+
+    const difference = day === 0 ? -6 : 1 - day;
+
+    currentMonday.setUTCDate(
+      currentMonday.getUTCDate() + difference
+    );
+
+    // =========================================
+    // LAST WEEK MONDAY - SUNDAY
+    // =========================================
+
+    const lastWeekMonday = new Date(currentMonday);
+
+    lastWeekMonday.setUTCDate(
+      lastWeekMonday.getUTCDate() - 7
+    );
+
+    const lastWeekSunday = new Date(lastWeekMonday);
+
+    lastWeekSunday.setUTCDate(
+      lastWeekSunday.getUTCDate() + 7
+    );
+
+    // =========================================
+    // CONVERT IST BOUNDARIES TO UTC
+    // =========================================
+
+    const IST_OFFSET_MINUTES = 330;
+
+    const startDate = new Date(
+      lastWeekMonday.getTime() -
+      IST_OFFSET_MINUTES * 60000
+    );
+
+    const endDate = new Date(
+      lastWeekSunday.getTime() -
+      IST_OFFSET_MINUTES * 60000
+    );
+
+    // =========================================
+    // GENERATE MONDAY - SATURDAY DATES
+    // =========================================
+
+    const dates = [];
+
+    for (let i = 0; i < 6; i++) {
+      const currentDate = new Date(lastWeekMonday);
+
+      currentDate.setUTCDate(
+        currentDate.getUTCDate() + i
+      );
+
+      dates.push(
+        currentDate.toISOString().slice(0, 10)
+      );
+    }
+
+    const companyObjectId = new mongoose.Types.ObjectId(
+      companyId
+    );
+
+    // =========================================
+    // GET ALL COMPANY EMPLOYEES
+    // =========================================
+
+    const employees = await Employee.find({
+      companyId: companyObjectId,
+    })
+      .select("_id name empId roleId")
+      .populate("roleId", "roleName")
+      .sort({ name: 1 })
+      .lean();
+
+    // =========================================
+    // GET COMPANY HOLIDAYS
+    // =========================================
+
+    const holidays = await Holiday.find({
+      companyId: companyObjectId,
+
+      date: {
+        $gte: startDate,
+        $lt: endDate,
+      },
+    })
+      .select("holidayName date holidayType")
+      .lean();
+
+    // =========================================
+    // CREATE HOLIDAY MAP
+    // =========================================
+
+    const holidayMap = new Map();
+
+    for (const holiday of holidays) {
+      const holidayDate = getISTDateString(
+        new Date(holiday.date)
+      );
+
+      let holidayLabel = "Holiday";
+
+      if (holiday.holidayType === "Government") {
+        holidayLabel = "Govt Holiday";
+      } else if (holiday.holidayType === "Company") {
+        holidayLabel = "Company Holiday";
+      }
+
+      holidayMap.set(holidayDate, {
+        holidayName: holiday.holidayName,
+        holidayType: holiday.holidayType,
+        label: holidayLabel,
+      });
+    }
+
+    // =========================================
+    // GET APPROVED + PENDING COMPLETED TIMESHEETS
+    // REJECTED TIMESHEETS EXCLUDED
+    // =========================================
+
+    const timesheets = await Timesheet.find({
+      companyId: companyObjectId,
+
+      taskStatus: "Completed",
+
+      approvalStatus: {
+        $in: ["Approved", "Pending"],
+      },
+
+      startTime: {
+        $gte: startDate,
+        $lt: endDate,
+      },
+
+      endTime: {
+        $exists: true,
+        $ne: null,
+      },
+    })
+      .select(
+        "employeeId startTime endTime breakTime approvalStatus"
+      )
+      .lean();
+
+    // =========================================
+    // GROUP TIMESHEETS BY EMPLOYEE + DATE
+    // =========================================
+
+    const summaryMap = new Map();
+
+    const getEmployeeDateKey = (employeeId, date) =>
+      `${employeeId}_${date}`;
+
+    for (const timesheet of timesheets) {
+      const employeeId = String(timesheet.employeeId);
+
+      const date = getISTDateString(
+        new Date(timesheet.startTime)
+      );
+
+      // =======================================
+      // WORKING TIME = END - START - BREAK
+      // =======================================
+
+      const startTime = new Date(
+        timesheet.startTime
+      ).getTime();
+
+      const endTime = new Date(
+        timesheet.endTime
+      ).getTime();
+
+      if (
+        !Number.isFinite(startTime) ||
+        !Number.isFinite(endTime) ||
+        endTime < startTime
+      ) {
+        continue;
+      }
+
+      let breakDuration = 0;
+
+      if (
+        timesheet.breakTime?.startTime &&
+        timesheet.breakTime?.endTime
+      ) {
+        const breakStart = new Date(
+          timesheet.breakTime.startTime
+        ).getTime();
+
+        const breakEnd = new Date(
+          timesheet.breakTime.endTime
+        ).getTime();
+
+        if (
+          Number.isFinite(breakStart) &&
+          Number.isFinite(breakEnd) &&
+          breakEnd >= breakStart
+        ) {
+          breakDuration = breakEnd - breakStart;
+        }
+      }
+
+      const workingMilliseconds = Math.max(
+        0,
+        endTime - startTime - breakDuration
+      );
+
+      const key = getEmployeeDateKey(
+        employeeId,
+        date
+      );
+
+      if (!summaryMap.has(key)) {
+        summaryMap.set(key, {
+          totalWorkingMilliseconds: 0,
+          totalTimesheets: 0,
+          pendingCount: 0,
+          approvedCount: 0,
+        });
+      }
+
+      const item = summaryMap.get(key);
+
+      item.totalWorkingMilliseconds +=
+        workingMilliseconds;
+
+      item.totalTimesheets++;
+
+      if (timesheet.approvalStatus === "Pending") {
+        item.pendingCount++;
+      }
+
+      if (timesheet.approvalStatus === "Approved") {
+        item.approvedCount++;
+      }
+    }
+
+    // =========================================
+    // BUILD EMPLOYEE-WISE DAILY REPORT
+    // =========================================
+
+    const employeeSummary = employees.map((employee) => {
+      const dailySummary = dates.map((date) => {
+        const key = getEmployeeDateKey(
+          String(employee._id),
+          date
+        );
+
+        const item = summaryMap.get(key);
+
+        // =====================================
+        // NO TIMESHEETS
+        // CHECK WHETHER IT IS A HOLIDAY
+        // =====================================
+
+        if (!item) {
+          const holiday = holidayMap.get(date);
+
+          if (holiday) {
+            return {
+              date,
+              workingHours: holiday.label,
+              workingMinutes: holiday.label,
+              totalTimesheets: 0,
+              pendingCount: 0,
+              approvedCount: 0,
+              status: holiday.label,
+              holidayName: holiday.holidayName,
+              holidayType: holiday.holidayType,
+            };
+          }
+
+          return {
+            date,
+            workingHours: 0,
+            workingMinutes: 0,
+            totalTimesheets: 0,
+            pendingCount: 0,
+            approvedCount: 0,
+            status: "No Timesheets",
+          };
+        }
+
+        // =====================================
+        // NORMAL WORKING DAY
+        // =====================================
+
+        const workingMinutes = Math.round(
+          item.totalWorkingMilliseconds / 60000
+        );
+
+        const workingHours = Number(
+          (
+            item.totalWorkingMilliseconds / 3600000
+          ).toFixed(2)
+        );
+
+        const status =
+          item.pendingCount > 0
+            ? "Pending"
+            : "Approved";
+
+        return {
+          date,
+          workingHours,
+          workingMinutes,
+          totalTimesheets: item.totalTimesheets,
+          pendingCount: item.pendingCount,
+          approvedCount: item.approvedCount,
+          status,
+        };
+      });
+
+      // =====================================
+      // EMPLOYEE TOTAL WORKING TIME
+      // HOLIDAY TEXT WILL NOT BE ADDED
+      // =====================================
+
+      const totalWorkingMinutes = dailySummary.reduce(
+        (total, day) => {
+          return (
+            total +
+            (typeof day.workingMinutes === "number"
+              ? day.workingMinutes
+              : 0)
+          );
+        },
+        0
+      );
+
+      return {
+        employeeId: employee._id,
+        employeeName: employee.name,
+        empId: employee.empId,
+        role: employee.roleId?.roleName || "",
+        dailySummary,
+
+        totalWorkingMinutes,
+
+        totalWorkingHours: Number(
+          (totalWorkingMinutes / 60).toFixed(2)
+        ),
+      };
+    });
+
+    // =========================================
+    // RESPONSE
+    // =========================================
+
+    return res.status(200).json({
+      success: true,
+
+      message:
+        "Last week's employee work summary fetched successfully.",
+
+      period: "Last Week (Monday - Saturday)",
+
+      timezone: "Asia/Kolkata",
+
+      startDate: dates[0],
+      endDate: dates[5],
+
+      dates,
+
+      totalEmployees: employeeSummary.length,
+
+      employeeSummary,
+    });
+
+  } catch (error) {
+    console.error(
+      "Last Week Employee Work Summary Error:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        "Failed to fetch last week's employee work summary.",
+      error: error.message,
     });
   }
 };

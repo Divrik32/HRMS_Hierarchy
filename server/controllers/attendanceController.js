@@ -2,7 +2,8 @@ import mongoose from "mongoose";
 import Attendance from "../models/Attendance.js";
 import Employee from "../models/Employee.js";
 import AttendanceRequest from "../models/AttendanceRequest.js";
-
+import Holiday from "../models/Holiday.js";
+import Department from "../models/Department.js";
 
 const getCompanyId = (req) => {
   const companyId =
@@ -1309,7 +1310,7 @@ export const requestForHRAttendance = async (req, res) => {
 export const updateAttendanceRequestStatus = async (req, res) => {
   try {
     const { requestId } = req.params;
-    const { status } = req.body;
+    const { status, isSubmitted } = req.body;
 
     const companyId = getCompanyId(req);
 
@@ -1336,20 +1337,40 @@ export const updateAttendanceRequestStatus = async (req, res) => {
       });
     }
 
-    // Find and update attendance request
-    const attendanceRequest = await AttendanceRequest.findOneAndUpdate(
-      {
-        _id: requestId,
-        companyId,
-      },
-      {
-        $set: { status },
-      },
-      {
-        new: true,
-        runValidators: true,
-      }
-    );
+    // Validate isSubmitted when provided
+    if (
+      isSubmitted !== undefined &&
+      typeof isSubmitted !== "boolean"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "isSubmitted must be a boolean value.",
+      });
+    }
+
+    const updateData = {
+      status,
+    };
+
+    // Only update isSubmitted when explicitly provided
+    if (isSubmitted !== undefined) {
+      updateData.isSubmitted = isSubmitted;
+    }
+
+    const attendanceRequest =
+      await AttendanceRequest.findOneAndUpdate(
+        {
+          _id: requestId,
+          companyId,
+        },
+        {
+          $set: updateData,
+        },
+        {
+          new: true,
+          runValidators: true,
+        }
+      );
 
     if (!attendanceRequest) {
       return res.status(404).json({
@@ -1360,7 +1381,9 @@ export const updateAttendanceRequestStatus = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: `Attendance request status updated to ${status} successfully.`,
+      message: isSubmitted === true
+        ? "Attendance request submitted successfully."
+        : `Attendance request status updated to ${status} successfully.`,
       attendanceRequest,
     });
 
@@ -1386,16 +1409,54 @@ export const getAllAttendanceRequests = async (req, res) => {
       });
     }
 
+    // Fetch only requests that are not submitted.
+    // Old documents without isSubmitted will also be included.
     const requests = await AttendanceRequest.find({
       companyId,
+      isSubmitted: { $ne: true },
     })
       .populate("employeeId", "name empId profilePic")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // Fetch matching attendance records.
+    const employeeIds = [
+      ...new Set(
+        requests
+          .filter((request) => request.employeeId?._id)
+          .map((request) => String(request.employeeId._id))
+      ),
+    ];
+
+    const attendanceRecords = await Attendance.find({
+      companyId,
+      employeeId: { $in: employeeIds },
+      attendanceDate: {
+        $in: requests.map((request) => request.attendanceDate),
+      },
+    }).lean();
+
+    const attendanceMap = new Map();
+
+    attendanceRecords.forEach((attendance) => {
+      attendanceMap.set(
+        `${String(attendance.employeeId)}_${attendance.attendanceDate}`,
+        attendance
+      );
+    });
+
+    const updatedRequests = requests.map((request) => ({
+      ...request,
+      attendance:
+        attendanceMap.get(
+          `${String(request.employeeId?._id)}_${request.attendanceDate}`
+        ) || null,
+    }));
 
     return res.status(200).json({
       success: true,
-      totalRequests: requests.length,
-      requests,
+      totalRequests: updatedRequests.length,
+      requests: updatedRequests,
     });
 
   } catch (error) {
@@ -1408,7 +1469,6 @@ export const getAllAttendanceRequests = async (req, res) => {
     });
   }
 };
-
 
 export const deleteAttendanceRequest = async (req, res) => {
   try {
@@ -1455,6 +1515,423 @@ export const deleteAttendanceRequest = async (req, res) => {
       success: false,
       message:
         error.message || "Failed to delete attendance request.",
+    });
+  }
+};
+// =====================================================
+// GET DAILY ATTENDANCE PERCENTAGE BY MONTH
+// HR / HEAD RECRUITER / SUPER ADMIN ONLY
+// Sunday = "Sunday"
+// Company Holiday = "Holiday"
+// =====================================================
+
+export const getMonthlyDailyAttendancePercentage = async (req, res) => {
+  try {
+    const { month, year } = req.query;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid company information is required.",
+      });
+    }
+
+    const selectedMonth = Number(month);
+    const selectedYear = Number(year);
+
+    if (
+      !month ||
+      !year ||
+      !Number.isInteger(selectedMonth) ||
+      selectedMonth < 1 ||
+      selectedMonth > 12 ||
+      !Number.isInteger(selectedYear) ||
+      selectedYear < 1000 ||
+      selectedYear > 9999
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid month (1-12) and year.",
+      });
+    }
+
+    // Only HR / Head Recruiter / Super Admin
+    const viewer = await getAttendanceViewer(req, companyId);
+
+    if (!viewer.success) {
+      return res.status(viewer.status).json({
+        success: false,
+        message: viewer.message,
+      });
+    }
+
+    if (!viewer.isCompanyWide) {
+      return res.status(403).json({
+        success: false,
+        message: "Only HR, Head Recruiter or Super Admin can view this report.",
+      });
+    }
+
+    // Month date range
+    const monthString = String(selectedMonth).padStart(2, "0");
+
+    const startDate = `${selectedYear}-${monthString}-01`;
+
+    const totalDays = new Date(
+      Date.UTC(selectedYear, selectedMonth, 0)
+    ).getUTCDate();
+
+    const endDate =
+      `${selectedYear}-${monthString}-${String(totalDays).padStart(2, "0")}`;
+
+    // Get all active employees
+    const employees = await Employee.find({
+      companyId,
+      status: "active",
+    }).select("_id");
+
+    const employeeIds = employees.map((employee) => employee._id);
+    const totalEmployees = employees.length;
+
+    // India timezone date range for Holiday Date field
+    const nextMonthStart = new Date(
+      Date.UTC(selectedYear, selectedMonth, 1)
+    );
+
+    const nextMonthStartKey =
+      `${nextMonthStart.getUTCFullYear()}-${String(
+        nextMonthStart.getUTCMonth() + 1
+      ).padStart(2, "0")}-01`;
+
+    const holidayStart = new Date(`${startDate}T00:00:00+05:30`);
+    const holidayEnd = new Date(`${nextMonthStartKey}T00:00:00+05:30`);
+
+    // Get company holidays for this month
+    const holidays = await Holiday.find({
+      companyId,
+      date: {
+        $gte: holidayStart,
+        $lt: holidayEnd,
+      },
+    }).select("holidayName date holidayType");
+
+    // Map holidays by Indian calendar date
+    const holidayMap = new Map();
+
+    holidays.forEach((holiday) => {
+      const holidayDate = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(holiday.date);
+
+      holidayMap.set(holidayDate, {
+        holidayName: holiday.holidayName,
+        holidayType: holiday.holidayType,
+      });
+    });
+
+    // Get attendance records for the selected month
+    const attendanceRecords = await Attendance.find({
+      companyId,
+      employeeId: {
+        $in: employeeIds,
+      },
+      attendanceDate: {
+        $gte: startDate,
+        $lte: endDate,
+      },
+      checkIn: {
+        $ne: null,
+        $exists: true,
+      },
+    }).select("employeeId attendanceDate checkIn");
+
+    // Count checked-in employees for each date
+    const attendanceCountMap = new Map();
+
+    attendanceRecords.forEach((attendance) => {
+      const date = attendance.attendanceDate;
+
+      if (!attendanceCountMap.has(date)) {
+        attendanceCountMap.set(date, new Set());
+      }
+
+      attendanceCountMap.get(date).add(
+        String(attendance.employeeId)
+      );
+    });
+
+    // Create daily percentage records
+    const dailyAttendance = [];
+
+    for (let day = 1; day <= totalDays; day++) {
+      const date =
+        `${selectedYear}-${monthString}-${String(day).padStart(2, "0")}`;
+
+      // Use UTC only for calendar-day calculation
+      const dateObject = new Date(`${date}T00:00:00.000Z`);
+
+      const dayName = dateObject.toLocaleDateString("en-US", {
+        weekday: "long",
+        timeZone: "UTC",
+      });
+
+      const holiday = holidayMap.get(date);
+
+      const presentEmployees =
+        attendanceCountMap.get(date)?.size || 0;
+
+      let attendancePercentage = 0;
+      let displayValue = 0;
+      let dayType = "Working Day";
+
+      // Holiday takes priority if a holiday falls on Sunday
+      if (holiday) {
+        displayValue = "Holiday";
+        dayType = "Holiday";
+      } else if (dayName === "Sunday") {
+        displayValue = "Sunday";
+        dayType = "Sunday";
+      } else {
+        attendancePercentage =
+          totalEmployees > 0
+            ? Number(
+                ((presentEmployees / totalEmployees) * 100).toFixed(2)
+              )
+            : 0;
+
+        displayValue = `${attendancePercentage}%`;
+      }
+
+      dailyAttendance.push({
+        date,
+        day: day,
+        dayName,
+        dayType,
+        presentEmployees,
+        totalEmployees,
+        attendancePercentage:
+          dayType === "Working Day"
+            ? attendancePercentage
+            : null,
+        displayValue,
+        holidayName: holiday?.holidayName || null,
+        holidayType: holiday?.holidayType || null,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      month: selectedMonth,
+      year: selectedYear,
+      startDate,
+      endDate,
+      totalDays,
+      totalEmployees,
+      totalAttendanceRecords: attendanceRecords.length,
+      dailyAttendance,
+    });
+  } catch (error) {
+    console.error(
+      "Get Monthly Daily Attendance Percentage Error:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        error.message ||
+        "Failed to fetch monthly daily attendance percentage.",
+    });
+  }
+};
+
+// =====================================================
+// GET TODAY'S DEPARTMENT-WISE ATTENDANCE PERCENTAGE
+// HR / HEAD RECRUITER / SUPER ADMIN ONLY
+// =====================================================
+
+export const getTodayDepartmentAttendancePercentage = async (req, res) => {
+  try {
+    const companyId = getCompanyId(req);
+    if (!companyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid company information is required.",
+      });
+    }
+
+    // Check viewer permission
+    const viewer = await getAttendanceViewer(req, companyId);
+
+    if (!viewer.success) {
+      return res.status(viewer.status).json({
+        success: false,
+        message: viewer.message,
+      });
+    }
+
+    if (!viewer.isCompanyWide) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "Only HR, Head Recruiter or Super Admin can view this report.",
+      });
+    }
+
+    // Today's date in India timezone
+    const today = getTodayDate();
+
+    // Get all active employees
+    const employees = await Employee.find({
+      companyId,
+      status: "active",
+    })
+      .select("_id departmentId")
+      .lean();
+
+    // Get all active departments
+    const departments = await Department.find({
+      companyId,
+      status: "active",
+    })
+      .select("_id departmentName")
+      .sort({ departmentName: 1 })
+      .lean();
+
+    const employeeIds = employees.map((employee) => employee._id);
+
+    // Get today's checked-in attendance
+    const attendanceRecords = await Attendance.find({
+      companyId,
+      attendanceDate: today,
+      employeeId: {
+        $in: employeeIds,
+      },
+      checkIn: {
+        $ne: null,
+        $exists: true,
+      },
+    }).select("employeeId");
+
+    // Unique employee IDs who checked in
+    const presentEmployeeIds = new Set(
+      attendanceRecords.map((record) =>
+        String(record.employeeId)
+      )
+    );
+
+    // Initialize every active department
+    const departmentMap = new Map();
+
+    departments.forEach((department) => {
+      departmentMap.set(String(department._id), {
+        departmentId: department._id,
+        departmentName: department.departmentName,
+        totalEmployees: 0,
+        presentEmployees: 0,
+      });
+    });
+
+    // Group employees department-wise
+    let noDepartmentTotal = 0;
+    let noDepartmentPresent = 0;
+
+    employees.forEach((employee) => {
+      const departmentId = employee.departmentId
+        ? String(employee.departmentId)
+        : null;
+
+      if (!departmentId || !departmentMap.has(departmentId)) {
+        noDepartmentTotal += 1;
+
+        if (presentEmployeeIds.has(String(employee._id))) {
+          noDepartmentPresent += 1;
+        }
+
+        return;
+      }
+
+      const department = departmentMap.get(departmentId);
+
+      department.totalEmployees += 1;
+
+      if (presentEmployeeIds.has(String(employee._id))) {
+        department.presentEmployees += 1;
+      }
+    });
+
+    // Calculate department-wise percentages
+    const departmentRecords = Array.from(departmentMap.values())
+      .map((department) => {
+        const absentEmployees =
+          department.totalEmployees - department.presentEmployees;
+
+        const attendancePercentage =
+          department.totalEmployees > 0
+            ? Number(
+                (
+                  (department.presentEmployees /
+                    department.totalEmployees) *
+                  100
+                ).toFixed(2)
+              )
+            : 0;
+
+        return {
+          ...department,
+          absentEmployees,
+          attendancePercentage,
+          displayValue: `${attendancePercentage}%`,
+        };
+      });
+
+    // Add employees without an active assigned department
+    if (noDepartmentTotal > 0) {
+      const attendancePercentage = Number(
+        (
+          (noDepartmentPresent / noDepartmentTotal) *
+          100
+        ).toFixed(2)
+      );
+
+      departmentRecords.push({
+        departmentId: null,
+        departmentName: "No Department",
+        totalEmployees: noDepartmentTotal,
+        presentEmployees: noDepartmentPresent,
+        absentEmployees: noDepartmentTotal - noDepartmentPresent,
+        attendancePercentage,
+        displayValue: `${attendancePercentage}%`,
+      });
+    }
+
+    // Overall summary
+    const totalPresentEmployees = presentEmployeeIds.size;
+
+    return res.status(200).json({
+      success: true,
+      date: today,
+      totalEmployees: employees.length,
+      totalPresentEmployees,
+      totalAbsentEmployees:
+        employees.length - totalPresentEmployees,
+      departments: departmentRecords,
+    });
+  } catch (error) {
+    console.error(
+      "Get Today Department Attendance Percentage Error:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message:
+        error.message ||
+        "Failed to fetch today's department attendance percentage.",
     });
   }
 };

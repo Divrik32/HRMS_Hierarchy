@@ -19,11 +19,11 @@ const holidaySchema = new mongoose.Schema(
       required: true,
     },
 
-    description: {
-      type: String,
-      trim: true,
-      default: "",
-    },
+holidayType: {
+  type: String,
+  enum: ["Government", "Company", "Optional"],
+  required: true,
+},
 
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

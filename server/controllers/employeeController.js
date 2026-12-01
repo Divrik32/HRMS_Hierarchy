@@ -1,3 +1,4 @@
+
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -8,8 +9,74 @@ import Role from "../models/Role.js";
 import sendEmail from "../utils/sendEmail.js";
 import fs from "fs/promises";
 import path from "path";
+import ProfileChangeRequest from "../models/ProfileChangeRequest.js";
+import crypto from "crypto";
 
-// Create Employee
+// =====================================================
+// PROFILE CHANGE FILE HELPERS
+// =====================================================
+
+const getPendingFilePath = (employeeId, fileName) =>
+  path.resolve(
+    process.cwd(),
+    "uploads",
+    "profile-change-requests",
+    String(employeeId),
+    path.basename(fileName)
+  );
+
+const getActiveFilePath = (fileName) =>
+  path.resolve(
+    process.cwd(),
+    "uploads",
+    path.basename(fileName)
+  );
+
+const deleteLocalFile = async (fileName) => {
+  if (!fileName || typeof fileName !== "string") return;
+
+  try {
+    await fs.unlink(getActiveFilePath(fileName));
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      console.error("Active file deletion error:", error);
+    }
+  }
+};
+
+const removePendingFile = async (employeeId, fileName) => {
+  if (!fileName || typeof fileName !== "string") return;
+
+  try {
+    await fs.unlink(getPendingFilePath(employeeId, fileName));
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      console.error("Pending file deletion error:", error);
+    }
+  }
+};
+
+// Copy pending file to active uploads.
+// Pending file remains until approval succeeds.
+const copyPendingFileToActive = async (employeeId, fileName) => {
+  const safeName = path.basename(fileName);
+
+  const sourcePath = getPendingFilePath(employeeId, safeName);
+
+  const activeFileName =
+    `${Date.now()}-${crypto.randomBytes(5).toString("hex")}-${safeName}`;
+
+  const destinationPath = getActiveFilePath(activeFileName);
+
+  await fs.copyFile(sourcePath, destinationPath);
+
+  return activeFileName;
+};
+
+// =====================================================
+// CREATE EMPLOYEE
+// =====================================================
+
 export const createEmployee = async (req, res) => {
   try {
     const {
@@ -44,7 +111,6 @@ export const createEmployee = async (req, res) => {
       });
     }
 
-    // Validate ObjectIds
     if (!mongoose.Types.ObjectId.isValid(companyId)) {
       return res.status(400).json({
         success: false,
@@ -66,7 +132,6 @@ export const createEmployee = async (req, res) => {
       });
     }
 
-    // Check company
     const company = await Company.findById(companyId);
 
     if (!company) {
@@ -76,7 +141,6 @@ export const createEmployee = async (req, res) => {
       });
     }
 
-    // Check department belongs to company
     const department = await Department.findOne({
       _id: departmentId,
       companyId,
@@ -89,7 +153,6 @@ export const createEmployee = async (req, res) => {
       });
     }
 
-    // Check role belongs to company
     const role = await Role.findOne({
       _id: roleId,
       companyId,
@@ -102,11 +165,9 @@ export const createEmployee = async (req, res) => {
       });
     }
 
-    // Normalize employee ID and email
     const normalizedEmpId = empId.trim().toUpperCase();
     const normalizedEmail = email.trim().toLowerCase();
 
-    // Check duplicate employee ID
     const existingEmpId = await Employee.findOne({
       empId: normalizedEmpId,
     });
@@ -118,28 +179,27 @@ export const createEmployee = async (req, res) => {
       });
     }
 
-    // Check duplicate email
-const existingEmail = await Employee.findOne({
-  email: normalizedEmail,
-  companyId,
-});
+    const existingEmail = await Employee.findOne({
+      email: normalizedEmail,
+      companyId,
+    });
 
-if (existingEmail) {
-  return res.status(400).json({
-    success: false,
-    message: "This email already exists in this company",
-  });
-}
+    if (existingEmail) {
+      return res.status(400).json({
+        success: false,
+        message: "This email already exists in this company",
+      });
+    }
 
-    // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Create employee
     const employee = await Employee.create({
       name: name.trim(),
       empId: normalizedEmpId,
       profilePic: req.files?.profilePic?.[0]?.filename || "",
       documents: (req.files?.documents || []).map((file) => ({
+        documentName:
+          path.parse(file.originalname).name || "Document",
         fileName: file.filename,
         originalName: file.originalname,
         fileType: file.mimetype,
@@ -156,7 +216,6 @@ if (existingEmail) {
       roleId,
     });
 
-    // Remove sensitive fields from response
     const employeeResponse = employee.toObject();
 
     delete employeeResponse.password;
@@ -186,7 +245,10 @@ if (existingEmail) {
   }
 };
 
-// Employee Login
+// =====================================================
+// EMPLOYEE LOGIN
+// =====================================================
+
 export const loginEmployee = async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -276,13 +338,17 @@ export const loginEmployee = async (req, res) => {
   }
 };
 
-// Employee Logout
+// =====================================================
+// EMPLOYEE LOGOUT
+// =====================================================
+
 export const logoutEmployee = async (req, res) => {
   try {
     res.clearCookie("employeeToken", {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+      sameSite:
+        process.env.NODE_ENV === "production" ? "none" : "lax",
     });
 
     return res.status(200).json({
@@ -300,7 +366,10 @@ export const logoutEmployee = async (req, res) => {
   }
 };
 
-// Get Employee Profile
+// =====================================================
+// GET EMPLOYEE PROFILE
+// =====================================================
+
 export const getEmployeeProfile = async (req, res) => {
   try {
     const employee = await Employee.findById(req.user.id)
@@ -331,7 +400,10 @@ export const getEmployeeProfile = async (req, res) => {
   }
 };
 
-// Get All Employees
+// =====================================================
+// GET ALL EMPLOYEES
+// =====================================================
+
 export const getAllEmployees = async (req, res) => {
   try {
     const employees = await Employee.find()
@@ -357,7 +429,10 @@ export const getAllEmployees = async (req, res) => {
   }
 };
 
-// Get Employees Of A Company
+// =====================================================
+// GET COMPANY EMPLOYEES
+// =====================================================
+
 export const getCompanyEmployees = async (req, res) => {
   try {
     const { companyId } = req.params;
@@ -402,7 +477,10 @@ export const getCompanyEmployees = async (req, res) => {
   }
 };
 
-// Get Employees Of A Department
+// =====================================================
+// GET DEPARTMENT EMPLOYEES
+// =====================================================
+
 export const getDepartmentEmployees = async (req, res) => {
   try {
     const { departmentId } = req.params;
@@ -447,7 +525,10 @@ export const getDepartmentEmployees = async (req, res) => {
   }
 };
 
-// Get Employees Of A Role
+// =====================================================
+// GET ROLE EMPLOYEES
+// =====================================================
+
 export const getRoleEmployees = async (req, res) => {
   try {
     const { roleId } = req.params;
@@ -492,7 +573,10 @@ export const getRoleEmployees = async (req, res) => {
   }
 };
 
-// Get Single Employee
+// =====================================================
+// GET SINGLE EMPLOYEE
+// =====================================================
+
 export const getEmployeeById = async (req, res) => {
   try {
     const { employeeId } = req.params;
@@ -532,8 +616,16 @@ export const getEmployeeById = async (req, res) => {
   }
 };
 
-// Update Employee
+// =====================================================
+// UPDATE EMPLOYEE - SUPER ADMIN
+// =====================================================
+
 export const updateEmployee = async (req, res) => {
+  const uploadedFiles = [
+    ...(req.files?.profilePic || []),
+    ...(req.files?.documents || []),
+  ];
+
   try {
     const { employeeId } = req.params;
 
@@ -579,7 +671,6 @@ export const updateEmployee = async (req, res) => {
       });
     }
 
-    // Check company
     const company = await Company.findById(finalCompanyId);
 
     if (!company) {
@@ -589,7 +680,6 @@ export const updateEmployee = async (req, res) => {
       });
     }
 
-    // Check department belongs to company
     const department = await Department.findOne({
       _id: finalDepartmentId,
       companyId: finalCompanyId,
@@ -602,7 +692,6 @@ export const updateEmployee = async (req, res) => {
       });
     }
 
-    // Check role belongs to company
     const role = await Role.findOne({
       _id: finalRoleId,
       companyId: finalCompanyId,
@@ -615,7 +704,6 @@ export const updateEmployee = async (req, res) => {
       });
     }
 
-    // Update name
     if (name !== undefined) {
       if (typeof name !== "string" || !name.trim()) {
         return res.status(400).json({
@@ -627,14 +715,12 @@ export const updateEmployee = async (req, res) => {
       employee.name = name.trim();
     }
 
-    // Update profile picture only when a new file is uploaded
     const profilePicFile = req.files?.profilePic?.[0];
-    
+
     if (profilePicFile) {
       employee.profilePic = profilePicFile.filename;
     }
 
-    // Update phone
     if (phone !== undefined) {
       if (typeof phone !== "string" || !phone.trim()) {
         return res.status(400).json({
@@ -646,7 +732,6 @@ export const updateEmployee = async (req, res) => {
       employee.phone = phone.trim();
     }
 
-    // Update address
     if (presentAddress !== undefined) {
       if (
         typeof presentAddress !== "string" ||
@@ -661,7 +746,6 @@ export const updateEmployee = async (req, res) => {
       employee.presentAddress = presentAddress.trim();
     }
 
-    // Update gender
     if (gender !== undefined) {
       if (!["Male", "Female", "Other"].includes(gender)) {
         return res.status(400).json({
@@ -673,7 +757,6 @@ export const updateEmployee = async (req, res) => {
       employee.gender = gender;
     }
 
-    // Update email
     if (email !== undefined) {
       if (typeof email !== "string" || !email.trim()) {
         return res.status(400).json({
@@ -702,11 +785,14 @@ export const updateEmployee = async (req, res) => {
     employee.companyId = finalCompanyId;
     employee.departmentId = finalDepartmentId;
     employee.roleId = finalRoleId;
-    // Add new employee documents
-    const uploadedDocuments = req.files?.documents || [];  
+
+    const uploadedDocuments = req.files?.documents || [];
+
     if (uploadedDocuments.length > 0) {
       employee.documents.push(
         ...uploadedDocuments.map((file) => ({
+          documentName:
+            path.parse(file.originalname).name || "Document",
           fileName: file.filename,
           originalName: file.originalname,
           fileType: file.mimetype,
@@ -715,7 +801,9 @@ export const updateEmployee = async (req, res) => {
         }))
       );
     }
+
     await employee.save();
+
     const employeeResponse = await Employee.findById(employee._id)
       .select("-password -resetOtp -resetOtpExpire")
       .populate("companyId", "companyName")
@@ -745,18 +833,25 @@ export const updateEmployee = async (req, res) => {
   }
 };
 
-// Update Employee Password
+// =====================================================
+// EMPLOYEE PASSWORD CHANGE REQUEST
+// =====================================================
+
 export const updateEmployeePassword = async (req, res) => {
   try {
-    const { employeeId } = req.params;
-    const { currentPassword, newPassword } = req.body;
+    const employeeId = req.user.id;
 
-    if (!mongoose.Types.ObjectId.isValid(employeeId)) {
-      return res.status(400).json({
+    if (
+      req.params.employeeId &&
+      String(req.params.employeeId) !== String(employeeId)
+    ) {
+      return res.status(403).json({
         success: false,
-        message: "Invalid employee ID",
+        message: "You can only change your own password.",
       });
     }
+
+    const { currentPassword, newPassword } = req.body;
 
     if (!currentPassword || !newPassword) {
       return res.status(400).json({
@@ -765,14 +860,20 @@ export const updateEmployeePassword = async (req, res) => {
       });
     }
 
-    if (newPassword.length < 6) {
+    if (
+      typeof newPassword !== "string" ||
+      newPassword.length < 6
+    ) {
       return res.status(400).json({
         success: false,
         message: "New password must be at least 6 characters",
       });
     }
 
-    const employee = await Employee.findById(employeeId);
+    const employee = await Employee.findOne({
+      _id: employeeId,
+      status: "active",
+    });
 
     if (!employee) {
       return res.status(404).json({
@@ -793,26 +894,48 @@ export const updateEmployeePassword = async (req, res) => {
       });
     }
 
-    employee.password = await bcrypt.hash(newPassword, 10);
+    const existingRequest = await ProfileChangeRequest.findOne({
+      employeeId: employee._id,
+      requestType: "PASSWORD",
+      status: { $in: ["Pending", "Processing"] },
+    });
 
-    await employee.save();
+    if (existingRequest) {
+      return res.status(409).json({
+        success: false,
+        message: "A password change request is already pending",
+      });
+    }
 
-    return res.status(200).json({
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+
+    const request = await ProfileChangeRequest.create({
+      employeeId: employee._id,
+      companyId: employee.companyId,
+      requestType: "PASSWORD",
+      action: "CHANGE",
+      passwordHash,
+    });
+
+    return res.status(201).json({
       success: true,
-      message: "Employee password updated successfully",
+      message: "Password change request sent to HR for approval.",
+      requestId: request._id,
     });
   } catch (error) {
-    console.error("Update Employee Password Error:", error);
+    console.error("Password Change Request Error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Failed to update employee password",
-      error: error.message,
+      message: "Failed to submit password change request",
     });
   }
 };
 
-// Change Employee Status
+// =====================================================
+// UPDATE EMPLOYEE STATUS
+// =====================================================
+
 export const updateEmployeeStatus = async (req, res) => {
   try {
     const { employeeId } = req.params;
@@ -866,7 +989,10 @@ export const updateEmployeeStatus = async (req, res) => {
   }
 };
 
-// Delete Employee
+// =====================================================
+// DELETE EMPLOYEE
+// =====================================================
+
 export const deleteEmployee = async (req, res) => {
   try {
     const { employeeId } = req.params;
@@ -904,7 +1030,10 @@ export const deleteEmployee = async (req, res) => {
   }
 };
 
-// Get My Own Employee Profile
+// =====================================================
+// GET MY EMPLOYEE PROFILE
+// =====================================================
+
 export const getMyEmployeeProfile = async (req, res) => {
   try {
     const employee = await Employee.findOne({
@@ -930,22 +1059,12 @@ export const getMyEmployeeProfile = async (req, res) => {
       });
     }
 
-    // =========================================
-    // JOINING DATE
-    // createdAt -> March 2022 format
-    // =========================================
-
     const joiningDate = employee.createdAt
       ? new Date(employee.createdAt).toLocaleDateString("en-US", {
           month: "long",
           year: "numeric",
         })
       : "—";
-
-    // =========================================
-    // REPORTS TO
-    // Find employees belonging to Parent Role
-    // =========================================
 
     const parentRoleId = employee.roleId?.parentRoleId?._id;
 
@@ -960,15 +1079,12 @@ export const getMyEmployeeProfile = async (req, res) => {
         .sort({ name: 1 })
         .lean();
 
-      reportsTo = parentRoleEmployees
-        .map((emp) => emp.name)
-        .filter(Boolean)
-        .join(", ") || "—";
+      reportsTo =
+        parentRoleEmployees
+          .map((emp) => emp.name)
+          .filter(Boolean)
+          .join(", ") || "—";
     }
-
-    // =========================================
-    // RESPONSE
-    // =========================================
 
     const employeeResponse = employee.toObject();
 
@@ -991,8 +1107,22 @@ export const getMyEmployeeProfile = async (req, res) => {
   }
 };
 
-// Update My Employee Profile
+// =====================================================
+// UPDATE MY EMPLOYEE PROFILE
+// Normal fields update immediately.
+// Picture/documents require HR approval.
+// =====================================================
+
 export const updateMyEmployeeProfile = async (req, res) => {
+  const createdRequests = [];
+
+  const pendingFiles = [
+    ...(req.files?.profilePic || []),
+    ...(req.files?.documents || []),
+  ];
+
+  let normalFieldsSaved = false;
+
   try {
     const {
       name,
@@ -1001,6 +1131,8 @@ export const updateMyEmployeeProfile = async (req, res) => {
       gender,
       email,
       removeProfilePic,
+      profilePicAction,
+      documentActions: documentActionsRaw,
     } = req.body;
 
     const employee = await Employee.findOne({
@@ -1009,86 +1141,56 @@ export const updateMyEmployeeProfile = async (req, res) => {
     });
 
     if (!employee) {
-      return res.status(404).json({
-        success: false,
-        message: "Employee profile not found",
-      });
+      const error = new Error("Employee profile not found");
+      error.statusCode = 404;
+      throw error;
     }
 
-    // Keep previous profile picture for file deletion
-    const oldProfilePic = employee.profilePic;
-    // Get uploaded profile picture
-    const profilePicFile = req.files?.profilePic?.[0];
-    
-    // Get uploaded documents
+    const profilePicFile = req.files?.profilePic?.[0] || null;
     const uploadedDocuments = req.files?.documents || [];
-    // Update name
+
+    // -----------------------------------------
+    // NORMAL PROFILE FIELD UPDATES
+    // -----------------------------------------
+
     if (name !== undefined) {
       if (typeof name !== "string" || !name.trim()) {
-        return res.status(400).json({
-          success: false,
-          message: "Name cannot be empty",
-        });
+        throw new Error("Name cannot be empty");
       }
 
       employee.name = name.trim();
     }
 
-    // Remove profile picture
-    if (removeProfilePic === "true") {
-      employee.profilePic = null;
-    }
-    // Update profile picture from Multer
-    else if (profilePicFile) {
-      employee.profilePic = profilePicFile.filename;
-    }
-
-    // Update phone
     if (phone !== undefined) {
       if (typeof phone !== "string" || !phone.trim()) {
-        return res.status(400).json({
-          success: false,
-          message: "Phone cannot be empty",
-        });
+        throw new Error("Phone cannot be empty");
       }
 
       employee.phone = phone.trim();
     }
 
-    // Update present address
     if (presentAddress !== undefined) {
       if (
         typeof presentAddress !== "string" ||
         !presentAddress.trim()
       ) {
-        return res.status(400).json({
-          success: false,
-          message: "Present address cannot be empty",
-        });
+        throw new Error("Present address cannot be empty");
       }
 
       employee.presentAddress = presentAddress.trim();
     }
 
-    // Update gender
     if (gender !== undefined) {
       if (!["Male", "Female", "Other"].includes(gender)) {
-        return res.status(400).json({
-          success: false,
-          message: "Gender must be Male, Female or Other",
-        });
+        throw new Error("Gender must be Male, Female or Other");
       }
 
       employee.gender = gender;
     }
 
-    // Update email
     if (email !== undefined) {
       if (typeof email !== "string" || !email.trim()) {
-        return res.status(400).json({
-          success: false,
-          message: "Email cannot be empty",
-        });
+        throw new Error("Email cannot be empty");
       }
 
       const normalizedEmail = email.trim().toLowerCase();
@@ -1099,128 +1201,328 @@ export const updateMyEmployeeProfile = async (req, res) => {
       });
 
       if (existingEmail) {
-        return res.status(409).json({
-          success: false,
-          message: "This email is already used by another employee",
-        });
+        const error = new Error(
+          "This email is already used by another employee"
+        );
+
+        error.statusCode = 409;
+        throw error;
       }
 
       employee.email = normalizedEmail;
     }
 
-    // =========================================
-// ADD MULTIPLE EMPLOYEE DOCUMENTS
-// =========================================
+    // -----------------------------------------
+    // PROFILE PICTURE CHANGE REQUEST
+    // -----------------------------------------
 
-if (uploadedDocuments.length > 0) {
-  let documentNames = req.body.documentNames || [];
+    const pictureAction =
+      profilePicAction ||
+      (removeProfilePic === "true"
+        ? "REMOVE"
+        : profilePicFile
+          ? "UPDATE"
+          : null);
 
-  if (!Array.isArray(documentNames)) {
-    documentNames = [documentNames];
-  }
+    if (pictureAction) {
+      if (!["UPDATE", "REMOVE"].includes(pictureAction)) {
+        throw new Error("Invalid profile picture action");
+      }
 
-  // Validate document names count
-  if (documentNames.length !== uploadedDocuments.length) {
-    return res.status(400).json({
-      success: false,
-      message: "Each document must have a document name.",
-    });
-  }
+      if (pictureAction === "UPDATE" && !profilePicFile) {
+        throw new Error("Profile picture file is required");
+      }
 
-  // Validate document names
-  const validDocumentNames = documentNames.map((name) =>
-    typeof name === "string" ? name.trim() : ""
-  );
+      if (pictureAction === "REMOVE" && profilePicFile) {
+        throw new Error(
+          "Cannot remove and upload profile picture together"
+        );
+      }
 
-  if (validDocumentNames.some((name) => !name)) {
-    return res.status(400).json({
-      success: false,
-      message: "Document name cannot be empty.",
-    });
-  }
+      const existingPictureRequest =
+        await ProfileChangeRequest.findOne({
+          employeeId: employee._id,
+          requestType: "PROFILE_PICTURE",
+          status: { $in: ["Pending", "Processing"] },
+        });
 
-const newDocuments = uploadedDocuments.map((file, index) => ({
-  documentName: validDocumentNames[index],
-  fileName: file.filename,
-  originalName: file.originalname,
-  fileType: file.mimetype,
-  filePath: file.filename,
-  uploadedAt: new Date(),
-}));
+      if (existingPictureRequest) {
+        const error = new Error(
+          "A profile picture request is already pending"
+        );
 
-  employee.documents.push(...newDocuments);
-}
+        error.statusCode = 409;
+        throw error;
+      }
 
-    // Save updated employee
-    await employee.save();
+      const request = await ProfileChangeRequest.create({
+        employeeId: employee._id,
+        companyId: employee.companyId,
+        requestType: "PROFILE_PICTURE",
+        action: pictureAction,
+        oldData: {
+          profilePic: employee.profilePic || "",
+        },
+        newData:
+          pictureAction === "UPDATE"
+            ? {
+                fileName: profilePicFile.filename,
+                originalName: profilePicFile.originalname,
+                fileType: profilePicFile.mimetype,
+                filePath: profilePicFile.filename,
+              }
+            : null,
+      });
 
-    // Delete previous profile picture after successful database update
-    const profilePicChanged =
-      oldProfilePic &&
-      oldProfilePic !== employee.profilePic &&
-      (removeProfilePic === "true" || !!profilePicFile);
+      createdRequests.push(request._id);
+    }
 
-    if (profilePicChanged) {
+    // -----------------------------------------
+    // DOCUMENT ACTIONS
+    // -----------------------------------------
+
+    let documentActions = [];
+
+    if (documentActionsRaw !== undefined) {
       try {
-        // Only delete local uploaded files, never external URLs
-        if (
-          typeof oldProfilePic === "string" &&
-          !oldProfilePic.startsWith("http://") &&
-          !oldProfilePic.startsWith("https://")
-        ) {
-          const fileName = path.basename(oldProfilePic);
-          const oldFilePath = path.resolve(
-            process.cwd(),
-            "uploads",
-            fileName
-          );
-
-          await fs.unlink(oldFilePath);
-        }
-      } catch (fileError) {
-        if (fileError.code !== "ENOENT") {
-          console.error(
-            "Old profile picture deletion error:",
-            fileError
-          );
-        }
+        documentActions =
+          typeof documentActionsRaw === "string"
+            ? JSON.parse(documentActionsRaw)
+            : documentActionsRaw;
+      } catch {
+        throw new Error("Invalid documentActions JSON");
       }
     }
 
-    // Fetch updated employee
+    if (!Array.isArray(documentActions)) {
+      throw new Error("documentActions must be an array");
+    }
+
+    const usedFileIndexes = new Set();
+
+    for (const item of documentActions) {
+      if (
+        !item ||
+        !["ADD", "UPDATE", "DELETE"].includes(item.action)
+      ) {
+        throw new Error("Invalid document action");
+      }
+
+      // ADD DOCUMENT
+      if (item.action === "ADD") {
+        const documentName =
+          typeof item.documentName === "string"
+            ? item.documentName.trim()
+            : "";
+
+        const fileIndex = Number(item.fileIndex);
+        const file = uploadedDocuments[fileIndex];
+
+        if (
+          !documentName ||
+          !Number.isInteger(fileIndex) ||
+          fileIndex < 0 ||
+          !file ||
+          usedFileIndexes.has(fileIndex)
+        ) {
+          throw new Error("Invalid document ADD request");
+        }
+
+        usedFileIndexes.add(fileIndex);
+
+        const request = await ProfileChangeRequest.create({
+          employeeId: employee._id,
+          companyId: employee.companyId,
+          requestType: "DOCUMENT",
+          action: "ADD",
+          newData: {
+            documentName,
+            fileName: file.filename,
+            originalName: file.originalname,
+            fileType: file.mimetype,
+            filePath: file.filename,
+          },
+        });
+
+        createdRequests.push(request._id);
+      }
+
+      // UPDATE DOCUMENT
+      if (item.action === "UPDATE") {
+        const documentName =
+          typeof item.documentName === "string"
+            ? item.documentName.trim()
+            : "";
+
+        const fileIndex = Number(item.fileIndex);
+        const file = uploadedDocuments[fileIndex];
+
+        if (
+          !mongoose.Types.ObjectId.isValid(item.documentId) ||
+          !documentName ||
+          !Number.isInteger(fileIndex) ||
+          fileIndex < 0 ||
+          !file ||
+          usedFileIndexes.has(fileIndex)
+        ) {
+          throw new Error("Invalid document UPDATE request");
+        }
+
+        usedFileIndexes.add(fileIndex);
+
+        const oldDocument = employee.documents.id(
+          item.documentId
+        );
+
+        if (!oldDocument) {
+          throw new Error("Document to update was not found");
+        }
+
+        const existingRequest =
+          await ProfileChangeRequest.findOne({
+            employeeId: employee._id,
+            targetDocumentId: oldDocument._id,
+            status: { $in: ["Pending", "Processing"] },
+          });
+
+        if (existingRequest) {
+          const error = new Error(
+            "A pending request already exists for this document"
+          );
+
+          error.statusCode = 409;
+          throw error;
+        }
+
+        const request = await ProfileChangeRequest.create({
+          employeeId: employee._id,
+          companyId: employee.companyId,
+          requestType: "DOCUMENT",
+          action: "UPDATE",
+          targetDocumentId: oldDocument._id,
+          oldData: oldDocument.toObject(),
+          newData: {
+            documentName,
+            fileName: file.filename,
+            originalName: file.originalname,
+            fileType: file.mimetype,
+            filePath: file.filename,
+          },
+        });
+
+        createdRequests.push(request._id);
+      }
+
+      // DELETE DOCUMENT
+      if (item.action === "DELETE") {
+        if (!mongoose.Types.ObjectId.isValid(item.documentId)) {
+          throw new Error("Invalid document ID");
+        }
+
+        const oldDocument = employee.documents.id(
+          item.documentId
+        );
+
+        if (!oldDocument) {
+          throw new Error("Document to delete was not found");
+        }
+
+        const existingRequest =
+          await ProfileChangeRequest.findOne({
+            employeeId: employee._id,
+            targetDocumentId: oldDocument._id,
+            status: { $in: ["Pending", "Processing"] },
+          });
+
+        if (existingRequest) {
+          const error = new Error(
+            "A pending request already exists for this document"
+          );
+
+          error.statusCode = 409;
+          throw error;
+        }
+
+        const request = await ProfileChangeRequest.create({
+          employeeId: employee._id,
+          companyId: employee.companyId,
+          requestType: "DOCUMENT",
+          action: "DELETE",
+          targetDocumentId: oldDocument._id,
+          oldData: oldDocument.toObject(),
+        });
+
+        createdRequests.push(request._id);
+      }
+    }
+
+    if (usedFileIndexes.size !== uploadedDocuments.length) {
+      throw new Error(
+        "Every uploaded document must have a matching ADD or UPDATE action"
+      );
+    }
+
+    // Save normal fields only.
+    // Picture and documents remain unchanged until HR approval.
+    await employee.save();
+    normalFieldsSaved = true;
+
     const updatedEmployee = await Employee.findById(employee._id)
       .select("-password -resetOtp -resetOtpExpire")
       .populate("companyId", "companyName companyType")
       .populate("departmentId", "departmentName")
       .populate("roleId", "roleName");
 
+    const requestSummaries = await ProfileChangeRequest.find({
+      _id: { $in: createdRequests },
+    })
+      .select("-passwordHash")
+      .lean();
+
     return res.status(200).json({
       success: true,
-      message: "Your profile updated successfully",
+      message:
+        "Profile updated. Picture/document changes are waiting for HR approval.",
       employee: updatedEmployee,
+      requests: requestSummaries,
     });
   } catch (error) {
-    console.error("Update My Employee Profile Error:", error);
-
-    if (error.code === 11000) {
-      return res.status(409).json({
-        success: false,
-        message: "This email is already used by another employee",
-      });
+    // Remove only requests created by this failed operation.
+    if (!normalFieldsSaved && createdRequests.length > 0) {
+      await ProfileChangeRequest.deleteMany({
+        _id: { $in: createdRequests },
+        status: "Pending",
+      }).catch(console.error);
     }
 
-    return res.status(500).json({
+    // If normal fields were saved, keep the related pending files
+    // because the requests may already have been created successfully.
+    if (!normalFieldsSaved) {
+      for (const file of pendingFiles) {
+        await removePendingFile(req.user.id, file.filename);
+      }
+    }
+
+    console.error("Update My Employee Profile Error:", error);
+
+    return res.status(error.statusCode || 400).json({
       success: false,
-      message: "Failed to update your profile",
-      error: error.message,
+      message: error.message || "Failed to update your profile",
     });
   }
 };
 
+// =====================================================
+// OTP GENERATOR
+// =====================================================
 
-const generateOtp = () => Math.floor(100000 + Math.random() * 900000).toString();
+const generateOtp = () =>
+  Math.floor(100000 + Math.random() * 900000).toString();
 
-// Forgot Password
+// =====================================================
+// FORGOT PASSWORD
+// =====================================================
+
 export const forgotPassword = async (req, res) => {
   try {
     const { email } = req.body;
@@ -1295,7 +1597,10 @@ export const forgotPassword = async (req, res) => {
   }
 };
 
-// Verify OTP
+// =====================================================
+// VERIFY OTP
+// =====================================================
+
 export const verifyOtp = async (req, res) => {
   try {
     const { email, otp } = req.body;
@@ -1352,7 +1657,10 @@ export const verifyOtp = async (req, res) => {
   }
 };
 
-// Reset Password
+// =====================================================
+// RESET PASSWORD - EXISTING OTP FLOW
+// =====================================================
+
 export const resetPassword = async (req, res) => {
   try {
     const { email, otp, newPassword } = req.body;
@@ -1388,7 +1696,7 @@ export const resetPassword = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid OTP",
+        message: "Invalid email or OTP",
       });
     }
 
@@ -1422,7 +1730,10 @@ export const resetPassword = async (req, res) => {
   }
 };
 
-// Resend OTP
+// =====================================================
+// RESEND OTP
+// =====================================================
+
 export const resendOtp = async (req, res) => {
   try {
     const { email } = req.body;
@@ -1496,10 +1807,10 @@ export const resendOtp = async (req, res) => {
   }
 };
 
-// =========================================
-// GET ALL EMPLOYEES OF AUTHENTICATED COMPANY
-// For Super Admin + Employee
-// =========================================
+// =====================================================
+// GET ALL COMPANY EMPLOYEES
+// =====================================================
+
 export const getAllCompanyEmployees = async (req, res) => {
   try {
     const companyId =
@@ -1542,6 +1853,10 @@ export const getAllCompanyEmployees = async (req, res) => {
   }
 };
 
+// =====================================================
+// EMPLOYEE DOCUMENT DELETE REQUEST
+// =====================================================
+
 export const deleteMyEmployeeDocument = async (req, res) => {
   try {
     const employee = await Employee.findOne({
@@ -1556,7 +1871,13 @@ export const deleteMyEmployeeDocument = async (req, res) => {
       });
     }
 
-    // Find document by its MongoDB subdocument ID
+    if (!mongoose.Types.ObjectId.isValid(req.params.documentId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid document ID.",
+      });
+    }
+
     const document = employee.documents.id(req.params.documentId);
 
     if (!document) {
@@ -1566,47 +1887,468 @@ export const deleteMyEmployeeDocument = async (req, res) => {
       });
     }
 
-    // Get uploaded file path
-    const fileName = path.basename(
-      document.filePath || document.fileName
-    );
+    const existingRequest = await ProfileChangeRequest.findOne({
+      employeeId: employee._id,
+      targetDocumentId: document._id,
+      status: { $in: ["Pending", "Processing"] },
+    });
 
-    // Remove document from employee record
-    await Employee.updateOne(
-      { _id: employee._id },
+    if (existingRequest) {
+      return res.status(409).json({
+        success: false,
+        message: "A request already exists for this document.",
+      });
+    }
+
+    const request = await ProfileChangeRequest.create({
+      employeeId: employee._id,
+      companyId: employee.companyId,
+      requestType: "DOCUMENT",
+      action: "DELETE",
+      targetDocumentId: document._id,
+      oldData: document.toObject(),
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Document deletion request sent to HR.",
+      requestId: request._id,
+    });
+  } catch (error) {
+    console.error("Delete Employee Document Request Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to submit document deletion request.",
+    });
+  }
+};
+
+// =====================================================
+// HR AUTHORIZATION
+// Employee model has roleId reference.
+// HR is identified through Role.roleName.
+// =====================================================
+
+const getAuthorizedHR = async (req) => {
+  const employee = await Employee.findOne({
+    _id: req.user.id,
+    status: "active",
+  }).populate("roleId", "roleName");
+
+  if (!employee || !employee.roleId) {
+    return null;
+  }
+
+  const roleName = employee.roleId.roleName
+    ?.trim()
+    .toLowerCase();
+
+  if (!["hr", "head recruiter"].includes(roleName)) {
+    return null;
+  }
+
+  return employee;
+};
+
+// =====================================================
+// HR: GET PROFILE CHANGE REQUESTS
+// =====================================================
+
+export const getHRProfileChangeRequests = async (req, res) => {
+  try {
+    const hr = await getAuthorizedHR(req);
+
+    if (!hr) {
+      return res.status(403).json({
+        success: false,
+        message: "Only HR can view these requests.",
+      });
+    }
+
+    const requests = await ProfileChangeRequest.find({
+      companyId: hr.companyId,
+      status: "Pending",
+    })
+      .select("-passwordHash")
+      .populate("employeeId", "name empId email profilePic")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      count: requests.length,
+      requests,
+    });
+  } catch (error) {
+    console.error("Get HR Profile Change Requests Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch profile change requests",
+    });
+  }
+};
+
+// =====================================================
+// HR: APPROVE PROFILE CHANGE REQUEST
+// =====================================================
+
+export const approveProfileChangeRequest = async (req, res) => {
+  let activeFileToCleanup = null;
+  let pendingFileToCleanup = null;
+  let oldFileToDelete = null;
+  let requestId = null;
+  let employeeId = null;
+  let session = null;
+  let transactionCommitted = false;
+
+  try {
+    const hr = await getAuthorizedHR(req);
+
+    if (!hr) {
+      return res.status(403).json({
+        success: false,
+        message: "Only HR can approve requests.",
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.requestId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid request ID.",
+      });
+    }
+
+    const request = await ProfileChangeRequest.findOneAndUpdate(
       {
-        $pull: {
-          documents: { _id: document._id },
+        _id: req.params.requestId,
+        companyId: hr.companyId,
+        status: "Pending",
+      },
+      {
+        $set: {
+          status: "Processing",
         },
+      },
+      {
+        new: true,
       }
-    );
+    ).select("+passwordHash");
 
-    // Delete physical file from uploads folder
-    const filePath = path.resolve(
-      process.cwd(),
-      "uploads",
-      fileName
-    );
+    if (!request) {
+      return res.status(404).json({
+        success: false,
+        message: "Pending request not found or already processed.",
+      });
+    }
 
-    try {
-      await fs.promises.unlink(filePath);
-    } catch (fileError) {
-      if (fileError.code !== "ENOENT") {
-        console.error("Document File Delete Error:", fileError);
+    requestId = request._id;
+    employeeId = request.employeeId;
+
+    const employee = await Employee.findOne({
+      _id: employeeId,
+      companyId: hr.companyId,
+    });
+
+    if (!employee) {
+      throw new Error("Employee not found in HR's company.");
+    }
+
+    const validActions = {
+      PROFILE_PICTURE: ["UPDATE", "REMOVE"],
+      DOCUMENT: ["ADD", "UPDATE", "DELETE"],
+      PASSWORD: ["CHANGE"],
+    };
+
+    if (
+      !validActions[request.requestType]?.includes(request.action)
+    ) {
+      throw new Error("Invalid profile change request type or action.");
+    }
+
+    // Copy new upload before database transaction.
+    if (
+      request.requestType === "PROFILE_PICTURE" &&
+      request.action === "UPDATE"
+    ) {
+      const pendingName = request.newData?.fileName;
+
+      if (!pendingName) {
+        throw new Error("New profile picture file is missing.");
       }
+
+      activeFileToCleanup = await copyPendingFileToActive(
+        employee._id,
+        pendingName
+      );
+
+      pendingFileToCleanup = pendingName;
+    }
+
+    if (
+      request.requestType === "DOCUMENT" &&
+      ["ADD", "UPDATE"].includes(request.action)
+    ) {
+      const pendingName = request.newData?.fileName;
+
+      if (!pendingName) {
+        throw new Error("New document file is missing.");
+      }
+
+      activeFileToCleanup = await copyPendingFileToActive(
+        employee._id,
+        pendingName
+      );
+
+      pendingFileToCleanup = pendingName;
+    }
+
+    // MongoDB transaction.
+    // This requires MongoDB replica set support.
+    session = await mongoose.startSession();
+
+    await session.withTransaction(async () => {
+      const employeeToUpdate = await Employee.findOne({
+        _id: employeeId,
+        companyId: hr.companyId,
+      }).session(session);
+
+      if (!employeeToUpdate) {
+        throw new Error("Employee not found.");
+      }
+
+      const requestToUpdate = await ProfileChangeRequest.findOne({
+        _id: requestId,
+        companyId: hr.companyId,
+        status: "Processing",
+      })
+        .select("+passwordHash")
+        .session(session);
+
+      if (!requestToUpdate) {
+        throw new Error("Request is no longer available for approval.");
+      }
+
+      // -----------------------------------------
+      // PROFILE PICTURE
+      // -----------------------------------------
+
+      if (requestToUpdate.requestType === "PROFILE_PICTURE") {
+        if (requestToUpdate.action === "REMOVE") {
+          oldFileToDelete = employeeToUpdate.profilePic || null;
+          employeeToUpdate.profilePic = "";
+        }
+
+        if (requestToUpdate.action === "UPDATE") {
+          oldFileToDelete = employeeToUpdate.profilePic || null;
+          employeeToUpdate.profilePic = activeFileToCleanup;
+        }
+      }
+
+      // -----------------------------------------
+      // DOCUMENT
+      // -----------------------------------------
+
+      if (requestToUpdate.requestType === "DOCUMENT") {
+        if (requestToUpdate.action === "ADD") {
+          employeeToUpdate.documents.push({
+            documentName: requestToUpdate.newData.documentName,
+            fileName: activeFileToCleanup,
+            originalName: requestToUpdate.newData.originalName,
+            fileType: requestToUpdate.newData.fileType,
+            filePath: activeFileToCleanup,
+            uploadedAt: new Date(),
+          });
+        }
+
+        if (requestToUpdate.action === "UPDATE") {
+          const oldDocument = employeeToUpdate.documents.id(
+            requestToUpdate.targetDocumentId
+          );
+
+          if (!oldDocument) {
+            throw new Error("Original document not found.");
+          }
+
+          oldFileToDelete =
+            oldDocument.filePath || oldDocument.fileName;
+
+          oldDocument.documentName =
+            requestToUpdate.newData.documentName;
+
+          oldDocument.fileName = activeFileToCleanup;
+          oldDocument.originalName =
+            requestToUpdate.newData.originalName;
+          oldDocument.fileType =
+            requestToUpdate.newData.fileType;
+          oldDocument.filePath = activeFileToCleanup;
+          oldDocument.uploadedAt = new Date();
+        }
+
+        if (requestToUpdate.action === "DELETE") {
+          const oldDocument = employeeToUpdate.documents.id(
+            requestToUpdate.targetDocumentId
+          );
+
+          if (!oldDocument) {
+            throw new Error("Document to delete was not found.");
+          }
+
+          oldFileToDelete =
+            oldDocument.filePath || oldDocument.fileName;
+
+          oldDocument.deleteOne();
+        }
+      }
+
+      // -----------------------------------------
+      // PASSWORD
+      // -----------------------------------------
+
+      if (requestToUpdate.requestType === "PASSWORD") {
+        if (!requestToUpdate.passwordHash) {
+          throw new Error("Password change data is missing.");
+        }
+
+        // Password is already hashed.
+        // Do not hash it again.
+        employeeToUpdate.password = requestToUpdate.passwordHash;
+      }
+
+      await employeeToUpdate.save({ session });
+
+      requestToUpdate.status = "Approved";
+      requestToUpdate.reviewedBy = hr._id;
+      requestToUpdate.reviewedAt = new Date();
+      requestToUpdate.passwordHash = null;
+
+      await requestToUpdate.save({ session });
+    });
+
+    transactionCommitted = true;
+
+    // Delete old file only after database transaction succeeds.
+    if (oldFileToDelete) {
+      await deleteLocalFile(oldFileToDelete);
+    }
+
+    // Delete pending upload after successful approval.
+    if (pendingFileToCleanup) {
+      await removePendingFile(employeeId, pendingFileToCleanup);
     }
 
     return res.status(200).json({
       success: true,
-      message: "Document deleted successfully.",
+      message: "Profile change request approved successfully.",
     });
-
   } catch (error) {
-    console.error("Delete Employee Document Error:", error);
+    console.error("Approve Profile Change Request Error:", error);
+
+    // Do not delete the active file if transaction has committed.
+    if (!transactionCommitted && activeFileToCleanup) {
+      await deleteLocalFile(activeFileToCleanup);
+    }
+
+    if (!transactionCommitted && requestId) {
+      await ProfileChangeRequest.updateOne(
+        {
+          _id: requestId,
+          status: "Processing",
+        },
+        {
+          $set: {
+            status: "Pending",
+          },
+        }
+      ).catch(console.error);
+    }
 
     return res.status(500).json({
       success: false,
-      message: "Failed to delete document.",
+      message: error.message || "Failed to approve request",
+    });
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
+  }
+};
+
+// =====================================================
+// HR: REJECT PROFILE CHANGE REQUEST
+// =====================================================
+
+export const rejectProfileChangeRequest = async (req, res) => {
+  try {
+    const hr = await getAuthorizedHR(req);
+
+    if (!hr) {
+      return res.status(403).json({
+        success: false,
+        message: "Only HR can reject requests.",
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.requestId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid request ID.",
+      });
+    }
+
+    const request = await ProfileChangeRequest.findOneAndUpdate(
+      {
+        _id: req.params.requestId,
+        companyId: hr.companyId,
+        status: "Pending",
+      },
+      {
+        $set: {
+          status: "Rejected",
+          reviewedBy: hr._id,
+          reviewedAt: new Date(),
+          rejectionReason:
+            typeof req.body.rejectionReason === "string"
+              ? req.body.rejectionReason.trim()
+              : "",
+          passwordHash: null,
+        },
+      },
+      {
+        new: true,
+      }
+    )
+      .select("-passwordHash")
+      .lean();
+
+    if (!request) {
+      return res.status(404).json({
+        success: false,
+        message: "Pending request not found or already processed.",
+      });
+    }
+
+    const pendingFileName = request.newData?.fileName;
+
+    if (pendingFileName) {
+      await removePendingFile(
+        request.employeeId,
+        pendingFileName
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Profile change request rejected successfully.",
+      requestId: request._id,
+    });
+  } catch (error) {
+    console.error("Reject Profile Change Request Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to reject request",
     });
   }
 };

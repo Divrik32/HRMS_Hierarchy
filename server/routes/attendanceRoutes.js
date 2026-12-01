@@ -9,12 +9,13 @@ import {
   getAttendanceByDateRange,
   getAttendanceByMonth,
   getLast18DaysWorkingReport,
+  getMonthlyDailyAttendancePercentage,
   getMyAttendance,
+  getTodayDepartmentAttendancePercentage,
   requestForHRAttendance,
   updateAttendanceRequestStatus,
   updateEmployeeAttendanceTime,
 } from "../controllers/attendanceController.js";
-
 import employeeAuth from "../middleware/employeeAuth.js";
 import superAdminCompanyAuth from "../middleware/superAdminCompanyAuth.js";
 
@@ -112,6 +113,28 @@ router.get(
   "/last-18-days-working-report",
   employeeAuth,
   getLast18DaysWorkingReport
+);
+router.get(
+  "/monthly-daily-percentage",
+  employeeAuth,
+  getMonthlyDailyAttendancePercentage
+);
+router.get(
+  "/super-admin/monthly-daily-percentage",
+  superAdminCompanyAuth,
+  getMonthlyDailyAttendancePercentage
+);
+
+router.get(
+  "/today-department-percentage",
+  employeeAuth,
+  getTodayDepartmentAttendancePercentage
+);
+
+router.get(
+  "/super-admin/today-department-percentage",
+  superAdminCompanyAuth,
+  getTodayDepartmentAttendancePercentage
 );
 
 export default router;
