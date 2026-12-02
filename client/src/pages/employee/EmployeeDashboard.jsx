@@ -3,6 +3,11 @@ import api from "../../api/axios";
 import { toast } from "react-toastify";
 import { Pencil, Send } from "lucide-react";
 import { useParams } from "react-router-dom";
+import {
+  selectCompletedTimesheetDrafts,
+  removeSavedCompletedTimesheets,
+} from "../../redux/slices/timesheetSlice";
+import { useDispatch, useSelector } from "react-redux";
 
 /* ---------- Employee Profile API ---------- */
 
@@ -105,7 +110,23 @@ const Header = ({ employee }) => {
   const [seconds, setSeconds] = useState(0);
   const [attendance, setAttendance] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const dispatch = useDispatch();
 
+const companyId =
+  employee?.companyId?._id ||
+  employee?.companyId ||
+  "";
+
+const employeeMongoId  = employee?._id || "";
+
+const timesheetScopeKey =
+  companyId && employeeMongoId
+    ? `${companyId}:${employeeMongoId}`
+    : "";
+
+const completedTimesheetDrafts = useSelector((state) =>
+  selectCompletedTimesheetDrafts(state, timesheetScopeKey)
+);
   const fetchAttendance = async () => {
     try {
       const response = await api.get("/attendance/my-attendance");
@@ -236,72 +257,123 @@ const Header = ({ employee }) => {
     }
   };
 
-  const handleEndDay = () => {
-    if (actionLoading || !running) return;
+const handleEndDay = () => {
+  if (actionLoading || !running) return;
 
-    toast.info(
-      <div>
-        <p className="font-semibold text-sm">
-          Are you sure you want to end your day?
-        </p>
+  toast.info(
+    <div>
+      <p className="text-sm font-semibold">
+        Are you sure you want to end your day?
+      </p>
 
-        <p className="text-xs mt-1">This will check you out for today.</p>
+      <div className="mt-3 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={async () => {
+            toast.dismiss();
 
-        <div className="flex justify-end gap-2 mt-3">
-          <button
-            type="button"
-            onClick={() => toast.dismiss()}
-            className="rounded-md border px-3 py-1.5 text-xs font-semibold"
-          >
-            Cancel
-          </button>
+            try {
+              setActionLoading(true);
 
-          <button
-            type="button"
-            disabled={actionLoading}
-            onClick={async () => {
-              toast.dismiss();
+              // 1. Validate Redux scope
+              if (!timesheetScopeKey) {
+                throw new Error(
+                  "Employee or company information is missing."
+                );
+              }
 
-              try {
-                setActionLoading(true);
+              // 2. Copy completed Redux drafts
+              const draftsToSync = completedTimesheetDrafts.map(
+                (draft) => ({ ...draft })
+              );
 
-                const response = await api.patch("/attendance/check-out");
+              // 3. Save completed drafts before checkout
+              if (draftsToSync.length > 0) {
+                const syncResponse = await api.post(
+                  "/timesheets/sync-completed-drafts",
+                  {
+                    drafts: draftsToSync,
+                  }
+                );
 
-                if (!response.data.success) {
+                if (!syncResponse.data?.success) {
                   throw new Error(
-                    response.data.message || "Unable to check out."
+                    syncResponse.data?.message ||
+                      "Failed to save completed timesheets."
                   );
                 }
 
-                toast.success(
-                  response.data.message || "Check-out successful."
-                );
+                const savedIds =
+                  syncResponse.data?.savedClientTimesheetIds || [];
 
-                await fetchAttendance();
-                notifyAttendanceUpdate();
-              } catch (error) {
-                toast.error(
-                  error.response?.data?.message ||
-                    error.message ||
-                    "Check-out failed."
-                );
-              } finally {
-                setActionLoading(false);
+                if (!Array.isArray(savedIds)) {
+                  throw new Error(
+                    "Invalid timesheet sync response."
+                  );
+                }
+
+                // 4. Remove only drafts confirmed as saved by backend
+                if (savedIds.length > 0) {
+                  dispatch(
+                    removeSavedCompletedTimesheets({
+                      scopeKey: timesheetScopeKey,
+                      clientTimesheetIds: savedIds,
+                      inlineRowIds: [],
+                    })
+                  );
+                }
+
+                // 5. Do not checkout if any draft was not saved
+                if (savedIds.length !== draftsToSync.length) {
+                  throw new Error(
+                    syncResponse.data?.message ||
+                      "Some completed timesheets could not be saved. Please try End Day again."
+                  );
+                }
               }
-            }}
-            className="rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white"
-          >
-            OK
-          </button>
-        </div>
-      </div>,
-      {
-        autoClose: false,
-        closeOnClick: false,
-        draggable: false,
-      }
-    );
-  };
+
+              // 6. All completed drafts saved — now checkout
+              const response = await api.patch(
+                "/attendance/check-out"
+              );
+
+              if (!response.data.success) {
+                throw new Error(
+                  response.data.message ||
+                    "Unable to end your day."
+                );
+              }
+
+              toast.success(
+                response.data.message || "Day ended successfully."
+              );
+
+              await fetchAttendance();
+              notifyAttendanceUpdate();
+
+            } catch (error) {
+              toast.error(
+                error.response?.data?.message ||
+                  error.message ||
+                  "Failed to end your day."
+              );
+            } finally {
+              setActionLoading(false);
+            }
+          }}
+          className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
+        >
+          OK
+        </button>
+      </div>
+    </div>,
+    {
+      autoClose: false,
+      closeOnClick: false,
+      draggable: false,
+    }
+  );
+};
 
   const pad = (n) => String(n).padStart(2, "0");
 

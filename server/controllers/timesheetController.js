@@ -1174,8 +1174,6 @@ export const auditTimesheet = async (req, res) => {
   }
 };
 
-
-
 // =====================================================
 // DAILY EFFICIENCY GRAPH — EMPLOYEE-WISE AVERAGE
 // Rejected timesheets are excluded.
