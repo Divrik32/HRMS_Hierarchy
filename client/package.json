@@ -29,6 +29,7 @@
     "recharts": "^3.10.1",
     "redux-persist": "^6.0.0",
     "tailwindcss": "^4.3.3",
+    "xlsx": "^0.18.5",
     "xlsx-js-style": "^1.2.0"
   },
   "devDependencies": {

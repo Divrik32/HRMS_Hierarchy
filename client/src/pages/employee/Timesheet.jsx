@@ -1765,7 +1765,10 @@ const combinedVisibleTimesheets = useMemo(() => {
   display={formatMinutes(item.estimatedTime)}
   min="1"
   saving={savingEdit}
-  canEdit={!locked}
+  canEdit={
+  !locked &&
+  !(item.clientTimesheetId && item.taskStatus === "Completed")
+}
   label="estimated time"
   onEdit={() => startEdit(item, "estimatedTime")}
   onSave={() => saveEdit(item)}

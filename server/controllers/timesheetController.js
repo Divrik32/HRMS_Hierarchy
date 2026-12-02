@@ -2715,15 +2715,22 @@ export const syncCompletedDrafts = async (req, res) => {
 };
 
 
+
 // =====================================================
-// LAST WEEK EMPLOYEE-WISE DAILY WORKING HOURS & STATUS
-// Monday - Saturday
+// EMPLOYEE-WISE DAILY WORKING HOURS & STATUS
+// Dynamic Date Range - Frontend Controlled
+// No Backend Default Date
+// Includes Approved + Pending Timesheets
 // Excludes Rejected Timesheets
 // Timezone: Asia/Kolkata
 // =====================================================
 
 export const getLastWeekEmployeeWorkSummary = async (req, res) => {
   try {
+    // =========================================
+    // AUTHENTICATION
+    // =========================================
+
     if (!isSuperAdmin(req) && !isEmployee(req)) {
       return res.status(403).json({
         success: false,
@@ -2741,7 +2748,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
     }
 
     // =========================================
-    // GET CURRENT DATE IN IST
+    // IST DATE HELPERS
     // =========================================
 
     const getISTDateString = (date) => {
@@ -2761,73 +2768,108 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       return `${values.year}-${values.month}-${values.day}`;
     };
 
-    const todayString = getISTDateString(new Date());
+    const isValidDateString = (value) => {
+      if (
+        typeof value !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(value)
+      ) {
+        return false;
+      }
 
-    const today = new Date(`${todayString}T00:00:00.000Z`);
+      const date = new Date(`${value}T00:00:00.000Z`);
 
-    // =========================================
-    // CURRENT WEEK MONDAY
-    // =========================================
+      return (
+        !Number.isNaN(date.getTime()) &&
+        date.toISOString().slice(0, 10) === value
+      );
+    };
 
-    const currentMonday = new Date(today);
-
-    const day = currentMonday.getUTCDay();
-
-    const difference = day === 0 ? -6 : 1 - day;
-
-    currentMonday.setUTCDate(
-      currentMonday.getUTCDate() + difference
-    );
-
-    // =========================================
-    // LAST WEEK MONDAY - SUNDAY
-    // =========================================
-
-    const lastWeekMonday = new Date(currentMonday);
-
-    lastWeekMonday.setUTCDate(
-      lastWeekMonday.getUTCDate() - 7
-    );
-
-    const lastWeekSunday = new Date(lastWeekMonday);
-
-    lastWeekSunday.setUTCDate(
-      lastWeekSunday.getUTCDate() + 7
-    );
+    // Convert IST midnight to UTC
+    const getISTBoundaryUTC = (dateString) => {
+      return new Date(
+        new Date(`${dateString}T00:00:00.000Z`).getTime() -
+          330 * 60000
+      );
+    };
 
     // =========================================
-    // CONVERT IST BOUNDARIES TO UTC
+    // GET DATE RANGE FROM FRONTEND
+    // NO BACKEND DEFAULT DATE
     // =========================================
 
-    const IST_OFFSET_MINUTES = 330;
+    const {
+      startDate: selectedStartDate,
+      endDate: selectedEndDate,
+    } = req.query;
 
-    const startDate = new Date(
-      lastWeekMonday.getTime() -
-      IST_OFFSET_MINUTES * 60000
-    );
-
-    const endDate = new Date(
-      lastWeekSunday.getTime() -
-      IST_OFFSET_MINUTES * 60000
-    );
+    if (!selectedStartDate || !selectedEndDate) {
+      return res.status(400).json({
+        success: false,
+        message: "Both startDate and endDate are required.",
+      });
+    }
 
     // =========================================
-    // GENERATE MONDAY - SATURDAY DATES
+    // VALIDATE DATE RANGE
+    // =========================================
+
+    if (
+      !isValidDateString(selectedStartDate) ||
+      !isValidDateString(selectedEndDate)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid date format. Use YYYY-MM-DD.",
+      });
+    }
+
+    if (selectedStartDate > selectedEndDate) {
+      return res.status(400).json({
+        success: false,
+        message: "Start date cannot be after end date.",
+      });
+    }
+
+    // =========================================
+    // GENERATE SELECTED DATES
+    // INCLUSIVE START AND END DATE
     // =========================================
 
     const dates = [];
 
-    for (let i = 0; i < 6; i++) {
-      const currentDate = new Date(lastWeekMonday);
+    const rangeStart = new Date(
+      `${selectedStartDate}T00:00:00.000Z`
+    );
 
-      currentDate.setUTCDate(
-        currentDate.getUTCDate() + i
-      );
+    const rangeEnd = new Date(
+      `${selectedEndDate}T00:00:00.000Z`
+    );
 
+    for (
+      let currentDate = new Date(rangeStart);
+      currentDate <= rangeEnd;
+      currentDate.setUTCDate(currentDate.getUTCDate() + 1)
+    ) {
       dates.push(
         currentDate.toISOString().slice(0, 10)
       );
     }
+
+    // =========================================
+    // CONVERT IST DATE RANGE TO UTC
+    // =========================================
+
+    const startDate = getISTBoundaryUTC(
+      selectedStartDate
+    );
+
+    const nextDay = new Date(rangeEnd);
+
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+
+    const endDate = getISTBoundaryUTC(
+      nextDay.toISOString().slice(0, 10)
+    );
 
     const companyObjectId = new mongoose.Types.ObjectId(
       companyId
@@ -2887,8 +2929,9 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
     }
 
     // =========================================
-    // GET APPROVED + PENDING COMPLETED TIMESHEETS
-    // REJECTED TIMESHEETS EXCLUDED
+    // GET ALL COMPLETED TIMESHEETS
+    // APPROVED + PENDING
+    // REJECTED EXCLUDED
     // =========================================
 
     const timesheets = await Timesheet.find({
@@ -2916,7 +2959,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       .lean();
 
     // =========================================
-    // GROUP TIMESHEETS BY EMPLOYEE + DATE
+    // GROUP TIMESHEETS BY EMPLOYEE + IST DATE
     // =========================================
 
     const summaryMap = new Map();
@@ -2930,10 +2973,6 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       const date = getISTDateString(
         new Date(timesheet.startTime)
       );
-
-      // =======================================
-      // WORKING TIME = END - START - BREAK
-      // =======================================
 
       const startTime = new Date(
         timesheet.startTime
@@ -2950,6 +2989,10 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       ) {
         continue;
       }
+
+      // =======================================
+      // CALCULATE BREAK DURATION
+      // =======================================
 
       let breakDuration = 0;
 
@@ -2973,6 +3016,10 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
           breakDuration = breakEnd - breakStart;
         }
       }
+
+      // =======================================
+      // WORKING TIME = END - START - BREAK
+      // =======================================
 
       const workingMilliseconds = Math.max(
         0,
@@ -3024,7 +3071,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
 
         // =====================================
         // NO TIMESHEETS
-        // CHECK WHETHER IT IS A HOLIDAY
+        // CHECK HOLIDAY
         // =====================================
 
         if (!item) {
@@ -3087,7 +3134,6 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
 
       // =====================================
       // EMPLOYEE TOTAL WORKING TIME
-      // HOLIDAY TEXT WILL NOT BE ADDED
       // =====================================
 
       const totalWorkingMinutes = dailySummary.reduce(
@@ -3108,7 +3154,6 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
         empId: employee.empId,
         role: employee.roleId?.roleName || "",
         dailySummary,
-
         totalWorkingMinutes,
 
         totalWorkingHours: Number(
@@ -3125,14 +3170,14 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       success: true,
 
       message:
-        "Last week's employee work summary fetched successfully.",
+        "Employee work summary fetched successfully.",
 
-      period: "Last Week (Monday - Saturday)",
+      period: `${selectedStartDate} to ${selectedEndDate}`,
 
       timezone: "Asia/Kolkata",
 
-      startDate: dates[0],
-      endDate: dates[5],
+      startDate: selectedStartDate,
+      endDate: selectedEndDate,
 
       dates,
 
@@ -3143,14 +3188,14 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
 
   } catch (error) {
     console.error(
-      "Last Week Employee Work Summary Error:",
+      "Employee Work Summary Error:",
       error
     );
 
     return res.status(500).json({
       success: false,
       message:
-        "Failed to fetch last week's employee work summary.",
+        "Failed to fetch employee work summary.",
       error: error.message,
     });
   }
