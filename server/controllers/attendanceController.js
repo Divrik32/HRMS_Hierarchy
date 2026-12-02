@@ -1754,9 +1754,11 @@ export const getMonthlyDailyAttendancePercentage = async (req, res) => {
 // HR / HEAD RECRUITER / SUPER ADMIN ONLY
 // =====================================================
 
+
 export const getTodayDepartmentAttendancePercentage = async (req, res) => {
   try {
     const companyId = getCompanyId(req);
+
     if (!companyId) {
       return res.status(400).json({
         success: false,
@@ -1790,7 +1792,7 @@ export const getTodayDepartmentAttendancePercentage = async (req, res) => {
       companyId,
       status: "active",
     })
-      .select("_id departmentId")
+      .select("_id name empId departmentId")
       .lean();
 
     // Get all active departments
@@ -1815,13 +1817,93 @@ export const getTodayDepartmentAttendancePercentage = async (req, res) => {
         $ne: null,
         $exists: true,
       },
-    }).select("employeeId");
+    })
+      .select("employeeId checkIn")
+      .lean();
+
+    // Convert check-in time to IST minutes
+    const getISTMinutes = (date) => {
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(new Date(date));
+
+      const hour = Number(
+        parts.find((p) => p.type === "hour")?.value
+      );
+
+      const minute = Number(
+        parts.find((p) => p.type === "minute")?.value
+      );
+
+      return hour * 60 + minute;
+    };
+
+    // Late cutoff: After 10:30 AM IST
+    const lateCutoffMinutes = 10 * 60 + 30;
 
     // Unique employee IDs who checked in
     const presentEmployeeIds = new Set(
       attendanceRecords.map((record) =>
         String(record.employeeId)
       )
+    );
+
+    // Map employees by ID
+    const employeeMap = new Map(
+      employees.map((employee) => [
+        String(employee._id),
+        employee,
+      ])
+    );
+
+    // Map attendance by employee ID
+    const attendanceMap = new Map();
+
+    attendanceRecords.forEach((record) => {
+      const employeeId = String(record.employeeId);
+
+      // Keep the earliest check-in if duplicate records exist
+      const existing = attendanceMap.get(employeeId);
+
+      if (
+        !existing ||
+        new Date(record.checkIn) < new Date(existing.checkIn)
+      ) {
+        attendanceMap.set(employeeId, record);
+      }
+    });
+
+    // Employee details for everyone who checked in
+    const checkedInEmployees = Array.from(
+      presentEmployeeIds
+    )
+      .map((employeeId) => {
+        const employee = employeeMap.get(employeeId);
+        const attendance = attendanceMap.get(employeeId);
+
+        if (!employee || !attendance) return null;
+
+        return {
+          _id: employee._id,
+          name: employee.name || "Unknown Employee",
+          empId: employee.empId || "",
+          departmentId: employee.departmentId || null,
+          checkIn: attendance.checkIn,
+        };
+      })
+      .filter(Boolean);
+
+    // Employees who checked in AFTER 10:30 AM
+    const lateEmployees = checkedInEmployees.filter(
+      (employee) => {
+        return (
+          getISTMinutes(employee.checkIn) >
+          lateCutoffMinutes
+        );
+      }
     );
 
     // Initialize every active department
@@ -1845,7 +1927,10 @@ export const getTodayDepartmentAttendancePercentage = async (req, res) => {
         ? String(employee.departmentId)
         : null;
 
-      if (!departmentId || !departmentMap.has(departmentId)) {
+      if (
+        !departmentId ||
+        !departmentMap.has(departmentId)
+      ) {
         noDepartmentTotal += 1;
 
         if (presentEmployeeIds.has(String(employee._id))) {
@@ -1865,29 +1950,31 @@ export const getTodayDepartmentAttendancePercentage = async (req, res) => {
     });
 
     // Calculate department-wise percentages
-    const departmentRecords = Array.from(departmentMap.values())
-      .map((department) => {
-        const absentEmployees =
-          department.totalEmployees - department.presentEmployees;
+    const departmentRecords = Array.from(
+      departmentMap.values()
+    ).map((department) => {
+      const absentEmployees =
+        department.totalEmployees -
+        department.presentEmployees;
 
-        const attendancePercentage =
-          department.totalEmployees > 0
-            ? Number(
-                (
-                  (department.presentEmployees /
-                    department.totalEmployees) *
-                  100
-                ).toFixed(2)
-              )
-            : 0;
+      const attendancePercentage =
+        department.totalEmployees > 0
+          ? Number(
+              (
+                (department.presentEmployees /
+                  department.totalEmployees) *
+                100
+              ).toFixed(2)
+            )
+          : 0;
 
-        return {
-          ...department,
-          absentEmployees,
-          attendancePercentage,
-          displayValue: `${attendancePercentage}%`,
-        };
-      });
+      return {
+        ...department,
+        absentEmployees,
+        attendancePercentage,
+        displayValue: `${attendancePercentage}%`,
+      };
+    });
 
     // Add employees without an active assigned department
     if (noDepartmentTotal > 0) {
@@ -1903,7 +1990,8 @@ export const getTodayDepartmentAttendancePercentage = async (req, res) => {
         departmentName: "No Department",
         totalEmployees: noDepartmentTotal,
         presentEmployees: noDepartmentPresent,
-        absentEmployees: noDepartmentTotal - noDepartmentPresent,
+        absentEmployees:
+          noDepartmentTotal - noDepartmentPresent,
         attendancePercentage,
         displayValue: `${attendancePercentage}%`,
       });
@@ -1911,14 +1999,30 @@ export const getTodayDepartmentAttendancePercentage = async (req, res) => {
 
     // Overall summary
     const totalPresentEmployees = presentEmployeeIds.size;
+    const totalLateEmployees = lateEmployees.length;
 
     return res.status(200).json({
       success: true,
       date: today,
+
       totalEmployees: employees.length,
       totalPresentEmployees,
+      totalLateEmployees,
       totalAbsentEmployees:
         employees.length - totalPresentEmployees,
+
+      // Employee details for frontend modals
+      activeEmployees: employees.map((employee) => ({
+        _id: employee._id,
+        name: employee.name || "Unknown Employee",
+        empId: employee.empId || "",
+        departmentId: employee.departmentId || null,
+      })),
+
+      checkedInEmployees,
+      lateEmployees,
+
+      // Existing department report
       departments: departmentRecords,
     });
   } catch (error) {

@@ -1580,7 +1580,7 @@ export const getTimesheetsForApproval = async (req, res) => {
     }
 
     // =========================================
-    // GET DIRECT CHILD ROLES
+    // GET ONLY DIRECT CHILD ROLES
     // =========================================
 
     const childRoles = await Role.find({
@@ -1597,48 +1597,23 @@ export const getTimesheetsForApproval = async (req, res) => {
         hasApprovalAccess: false,
         count: 0,
         childRoles: [],
-        grandchildRoles: [],
         timesheets: [],
         message: "You do not have any child roles to approve.",
       });
     }
 
-    const childRoleIds = childRoles.map((role) => role._id);
-
-    // =========================================
-    // GET GRANDCHILD ROLES
-    // =========================================
-
-    const grandchildRoles = await Role.find({
-      companyId,
-      parentRoleId: {
-        $in: childRoleIds,
-      },
-    })
-      .select("_id roleName parentRoleId")
-      .lean();
-
-    const grandchildRoleIds = grandchildRoles.map(
+    const childRoleIds = childRoles.map(
       (role) => role._id
     );
 
     // =========================================
-    // COMBINE CHILD + GRANDCHILD ROLE IDS
-    // =========================================
-
-    const allowedRoleIds = [
-      ...childRoleIds,
-      ...grandchildRoleIds,
-    ];
-
-    // =========================================
-    // GET EMPLOYEES UNDER THESE ROLES
+    // GET EMPLOYEES UNDER DIRECT CHILD ROLES ONLY
     // =========================================
 
     const subordinateEmployees = await Employee.find({
       companyId,
       roleId: {
-        $in: allowedRoleIds,
+        $in: childRoleIds,
       },
       status: "active",
     })
@@ -1655,7 +1630,6 @@ export const getTimesheetsForApproval = async (req, res) => {
         hasApprovalAccess: true,
         count: 0,
         childRoles,
-        grandchildRoles,
         timesheets: [],
         message: "No employees found under your child roles.",
       });
@@ -1690,7 +1664,6 @@ export const getTimesheetsForApproval = async (req, res) => {
       hasApprovalAccess: true,
       count: timesheets.length,
       childRoles,
-      grandchildRoles,
       timesheets,
     });
   } catch (error) {
@@ -1703,7 +1676,6 @@ export const getTimesheetsForApproval = async (req, res) => {
     });
   }
 };
-
 
 // =====================================================
 // EDIT TIMESHEET — EMPLOYEE

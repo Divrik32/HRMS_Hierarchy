@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import api from "../../api/axios";
 import { toast } from "react-toastify";
-import { Pencil, Send } from "lucide-react";
+import { Pencil, Send, X } from "lucide-react";
 import { useParams } from "react-router-dom";
 import {
   selectCompletedTimesheetDrafts,
@@ -2223,12 +2223,12 @@ const handleSubmit = async (request) => {
   UI এ আর কিছু বদলাতে হবে না।
 */
 const HR_TEAM_STATS = {
-  inToday: 12,
-  total: 16,
-  checkedInLate: 3,
-  onApprovedLeave: 2,
-  absentNoLeave: 2,
-  waitingForReview: 14,
+  inToday: 0,
+  total: 0,
+  checkedInLate: null,
+  onApprovedLeave: 0,
+  absentNoLeave: 0,
+  waitingForReview: 0,
 };
 
 const HR_DEPARTMENTS_TODAY = [
@@ -2654,7 +2654,10 @@ const HRNeedsDecision = ({ employee }) => {
           </button>
         </div>
       ) : (
-        <div className="divide-y divide-slate-100">
+        <div
+  id="waiting-review-decisions"
+  className="divide-y divide-slate-100"
+>
           {decisions.map((item) => (
             <div
               key={item.key}
@@ -3199,30 +3202,534 @@ const HRAwayThisWeek = () => {
   );
 };
 
+
 const HRTeamOverview = ({ employee }) => {
-  const s = HR_TEAM_STATS;
+  const [stats, setStats] = useState(HR_TEAM_STATS);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [modalType, setModalType] = useState("");
+  const [detailLists, setDetailLists] = useState({
+    inToday: [],
+    checkedInLate: [],
+    onApprovedLeave: [],
+    absentNoLeave: [],
+    waitingForReview: [],
+  });
+
+  // Current IST date
+  const getISTDateKey = () => {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+
+    const year = parts.find((p) => p.type === "year")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    const day = parts.find((p) => p.type === "day")?.value;
+
+    return `${year}-${month}-${day}`;
+  };
+
+  // Current IST minutes
+  const getISTMinutes = () => {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date());
+
+    const hour = Number(parts.find((p) => p.type === "hour")?.value);
+    const minute = Number(parts.find((p) => p.type === "minute")?.value);
+
+    return hour * 60 + minute;
+  };
+
+  // Format check-in time
+  const formatCheckIn = (value) => {
+    if (!value) return "—";
+
+    // Handle time-only values such as "10:45"
+    if (typeof value === "string" && /^\d{1,2}:\d{2}/.test(value)) {
+      return value;
+    }
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) return String(value);
+
+    return date.toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
+  };
+
+  useEffect(() => {
+    let active = true;
+
+    const fetchTeamStats = async () => {
+      try {
+        setLoading(true);
+        setError("");
+
+        const [attendanceRes, leaveRes, pendingRes] =
+          await Promise.all([
+            api.get("/attendance/today-department-percentage"),
+            api.get("/leaves/all-employee-leaves"),
+            api.get("/dashboard/pending-request-counts"),
+          ]);
+
+        if (
+          !attendanceRes.data?.success ||
+          !leaveRes.data?.success ||
+          !pendingRes.data?.success
+        ) {
+          throw new Error("Unable to load HR dashboard statistics.");
+        }
+
+        const attendanceData = attendanceRes.data;
+
+        const leaveRequests = Array.isArray(leaveRes.data.requests)
+          ? leaveRes.data.requests
+          : [];
+
+        const pendingCounts = pendingRes.data.counts || {};
+
+        const todayKey = getISTDateKey();
+
+        // Approved leaves active today
+        const todayApprovedLeaves = leaveRequests.filter((request) => {
+          if (request.status !== "Approved") return false;
+
+          const leaveDates = Array.isArray(request.leaveDates)
+            ? request.leaveDates
+            : [];
+
+          return leaveDates.some((item) => {
+            const date =
+              typeof item === "string" ? item : item?.date;
+
+            return date && String(date).slice(0, 10) === todayKey;
+          });
+        });
+
+        // Unique employees on approved leave
+        const leaveEmployeeMap = new Map();
+
+        todayApprovedLeaves.forEach((request) => {
+          const employeeData = request.employeeId;
+          const employeeId =
+            employeeData?._id || employeeData;
+
+          if (!employeeId) return;
+
+          const id = String(employeeId);
+
+          if (!leaveEmployeeMap.has(id)) {
+            leaveEmployeeMap.set(id, {
+              _id: id,
+              name:
+                employeeData?.name ||
+                request.employeeName ||
+                "Unknown Employee",
+              empId: employeeData?.empId || "",
+              leaveType:
+                request.leaveType?.name ||
+                request.leaveType ||
+                request.leaveName ||
+                "Approved Leave",
+            });
+          }
+        });
+
+        const approvedLeaveEmployees = [
+          ...leaveEmployeeMap.values(),
+        ];
+
+        const leaveEmployeeIds = new Set(
+          approvedLeaveEmployees.map((item) => String(item._id))
+        );
+
+        // Attendance employee lists from backend
+        const checkedInEmployees = Array.isArray(
+          attendanceData.checkedInEmployees
+        )
+          ? attendanceData.checkedInEmployees
+          : [];
+
+        const lateEmployees = Array.isArray(
+          attendanceData.lateEmployees
+        )
+          ? attendanceData.lateEmployees
+          : [];
+
+        const activeEmployees = Array.isArray(
+          attendanceData.activeEmployees
+        )
+          ? attendanceData.activeEmployees
+          : [];
+
+        const presentEmployeeIds = new Set(
+          checkedInEmployees.map((item) => String(item._id))
+        );
+
+        // Absent employees: after 12 PM only
+        const isAfterNoon = getISTMinutes() >= 12 * 60;
+
+        const absentEmployees = isAfterNoon
+          ? activeEmployees.filter((item) => {
+              const id = String(item._id);
+
+              return (
+                !presentEmployeeIds.has(id) &&
+                !leaveEmployeeIds.has(id)
+              );
+            })
+          : [];
+
+        const total = Number(attendanceData.totalEmployees || 0);
+        const inToday = Number(
+          attendanceData.totalPresentEmployees || 0
+        );
+
+        const onApprovedLeave = leaveEmployeeIds.size;
+
+        const absentNoLeave = absentEmployees.length;
+
+        const checkedInLate =
+          attendanceData.totalLateEmployees != null
+            ? Number(attendanceData.totalLateEmployees)
+            : lateEmployees.length;
+
+        const waitingForReview =
+          Number(pendingCounts.timesheet || 0) +
+          Number(pendingCounts.leave || 0) +
+          Number(pendingCounts.attendance || 0);
+
+        if (active) {
+          setStats({
+            inToday,
+            total,
+            checkedInLate,
+            onApprovedLeave,
+            absentNoLeave,
+            waitingForReview,
+          });
+
+          setDetailLists({
+            inToday: checkedInEmployees,
+            checkedInLate: lateEmployees,
+            onApprovedLeave: approvedLeaveEmployees,
+            absentNoLeave: absentEmployees,
+            waitingForReview: [
+              {
+                name: "Pending Timesheets",
+                count: Number(pendingCounts.timesheet || 0),
+              },
+              {
+                name: "Pending Leave Requests",
+                count: Number(pendingCounts.leave || 0),
+              },
+              {
+                name: "Pending Attendance Requests",
+                count: Number(pendingCounts.attendance || 0),
+              },
+            ],
+          });
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            err.response?.data?.message ||
+              err.message ||
+              "Failed to load team statistics."
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    fetchTeamStats();
+
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  const s = stats;
+
+  const modalTitles = {
+    inToday: "Employees Checked In Today",
+    checkedInLate: "Employees Checked In Late",
+    onApprovedLeave: "Employees on Approved Leave",
+    absentNoLeave: "Employees Absent Without Leave",
+    waitingForReview: "Pending Items for Review",
+  };
+
+  const openDetails = (type) => {
+    if (loading) return;
+    setModalType(type);
+  };
+
+  const closeModal = () => setModalType("");
+
+  const modalItems = detailLists[modalType] || [];
 
   return (
     <div className="space-y-5 min-w-0">
+
       {/* Top stat cards */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <HRStatCard
-          highlight
-          value={`${s.inToday} of ${s.total}`}
-          label="in today (sample team)"
-        />
-        <HRStatCard value={s.checkedInLate} label="checked in late" />
-        <HRStatCard value={s.onApprovedLeave} label="on approved leave" />
-        <HRStatCard value={s.absentNoLeave} label="absent, no leave" />
-        <HRStatCard
-          value={s.waitingForReview}
-          label="waiting for your review"
-        />
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => openDetails("inToday")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openDetails("inToday");
+            }
+          }}
+          className="cursor-pointer rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <HRStatCard
+            highlight
+            value={loading ? "..." : `${s.inToday} of ${s.total}`}
+            label="in today"
+          />
+        </div>
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => openDetails("checkedInLate")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openDetails("checkedInLate");
+            }
+          }}
+          className="cursor-pointer rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <HRStatCard
+            value={loading ? "..." : s.checkedInLate}
+            label="checked in late"
+          />
+        </div>
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => openDetails("onApprovedLeave")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openDetails("onApprovedLeave");
+            }
+          }}
+          className="cursor-pointer rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <HRStatCard
+            value={loading ? "..." : s.onApprovedLeave}
+            label="on approved leave"
+          />
+        </div>
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => openDetails("absentNoLeave")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openDetails("absentNoLeave");
+            }
+          }}
+          className="cursor-pointer rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <HRStatCard
+            value={loading ? "..." : s.absentNoLeave}
+            label="absent, no leave"
+          />
+        </div>
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+  document
+    .getElementById("waiting-review-decisions")
+    ?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+}}
+onKeyDown={(e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+
+    document
+      .getElementById("waiting-review-decisions")
+      ?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+  }
+}}
+          className="cursor-pointer rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <HRStatCard
+            value={loading ? "..." : s.waitingForReview}
+            label="waiting for your review"
+          />
+        </div>
+
       </div>
+
+      {/* Error */}
+      {error && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3">
+          <p className="text-xs text-rose-700">{error}</p>
+
+          <button
+            type="button"
+            onClick={() => setRefreshKey((prev) => prev + 1)}
+            className="text-xs font-semibold text-blue-600 hover:underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Details Modal */}
+      {modalType && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4"
+          onClick={closeModal}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal header */}
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-800">
+                  {modalTitles[modalType]}
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  {modalItems.length} {modalItems.length === 1 ? "record" : "records"}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeModal}
+                className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+                aria-label="Close modal"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Modal content */}
+            <div className="overflow-y-auto p-5">
+              {modalItems.length === 0 ? (
+                <div className="py-10 text-center">
+                  <p className="text-sm font-medium text-slate-600">
+                    No records found.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {modalItems.map((item, index) => (
+                    <div
+                      key={item._id || `${modalType}-${index}`}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-4"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-800">
+                          {item.name || "Unknown Employee"}
+                        </p>
+
+                        {item.empId && (
+                          <p className="mt-1 text-xs text-slate-500">
+                            Employee ID: {item.empId}
+                          </p>
+                        )}
+
+                        {item.checkIn && (
+                          <p className="mt-1 text-xs text-slate-500">
+                            Check-in: {formatCheckIn(item.checkIn)}
+                          </p>
+                        )}
+
+                        {item.leaveType && (
+                          <p className="mt-1 text-xs text-slate-500">
+                            Leave: {item.leaveType}
+                          </p>
+                        )}
+                      </div>
+
+                      {modalType === "waitingForReview" && (
+                        <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+                          {item.count} pending
+                        </span>
+                      )}
+
+                      {modalType === "checkedInLate" && (
+                        <span className="rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
+                          Late
+                        </span>
+                      )}
+
+                      {modalType === "inToday" && (
+                        <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                          Present
+                        </span>
+                      )}
+
+                      {modalType === "onApprovedLeave" && (
+                        <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+                          Approved
+                        </span>
+                      )}
+
+                      {modalType === "absentNoLeave" && (
+                        <span className="rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
+                          Absent
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Modal footer */}
+            <div className="flex justify-end border-t border-slate-200 px-5 py-3">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main grid */}
       <div className="grid min-w-0 gap-5 lg:grid-cols-[1.55fr_1fr]">
-        {/* Left column */}
         <div className="space-y-5 min-w-0">
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <HRAttendanceHeatmap />
@@ -3231,7 +3738,6 @@ const HRTeamOverview = ({ employee }) => {
           <HRNeedsDecision employee={employee} />
         </div>
 
-        {/* Right column */}
         <div className="space-y-5 min-w-0">
           <HRDepartmentToday />
           <HRNextHolidays />
@@ -3241,6 +3747,7 @@ const HRTeamOverview = ({ employee }) => {
     </div>
   );
 };
+
 
 /* ---------- Role helpers ---------- */
 

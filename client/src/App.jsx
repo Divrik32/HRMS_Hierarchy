@@ -63,6 +63,8 @@ import AllEmployeesTimesheetReportsForHR from "./pages/employee/AllEmployeesTime
 import AllEmployeeLeaveReportsForHR from "./pages/employee/AllEmployeeLeaveReportsForHR";
 import HrHolidaysCreation from "./pages/employee/HrHolidaysCreation";
 import UpdateProfileRequestForHR from "./pages/employee/UpdateProfileRequestForHR";
+import HRAllEmployeesAttendance from "./pages/employee/HRAllEmployeesAttendance";
+import MyAttendance from "./pages/employee/MyAttendance";
 
 const router = createBrowserRouter([
   // =====================================================
@@ -244,7 +246,7 @@ const router = createBrowserRouter([
       },
       {
         path: "attendance",
-        element: <EmployeeAttendance />,
+        element: <MyAttendance />,
       },
       {
   path: "hr-holidays-creation",
@@ -252,7 +254,11 @@ const router = createBrowserRouter([
 },
       {
         path: "attendance-management",
-        element: <AttendanceManagement />,
+        element: <MyAttendance />,
+      },
+      {
+        path: "hr-all-employees-attendance",
+        element: <HRAllEmployeesAttendance />,
       },
       {
         path: "holidays",

@@ -14,6 +14,7 @@ import {
   ChevronDown,
   LogOut,
   X,
+  Users,
 } from "lucide-react";
 import api from "../../api/axios";
 
@@ -252,15 +253,21 @@ const EmployeeSidebar = ({ open, employee, onLogout, setSidebarOpen }) => {
   label: "Attendance & Holidays",
   icon: CalendarDays,
   children: [
+    // Everyone (HR-o nijer attendance ekhane dekhbe)
     {
       label: "My Attendance",
       path: `${basePath}/attendance`,
       icon: CalendarDays,
     },
 
-    // HR Only - Holiday Creation
+    // HR Only
     ...(isHR
       ? [
+          {
+            label: "All Employees Attendance",
+            path: `${basePath}/hr-all-employees-attendance`,
+            icon: Users,
+          },
           {
             label: "Create Holidays",
             path: `${basePath}/hr-holidays-creation`,
