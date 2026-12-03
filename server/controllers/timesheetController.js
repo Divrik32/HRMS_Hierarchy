@@ -4,6 +4,7 @@ import Project from "../models/Project.js";
 import Employee from "../models/Employee.js";
 import Role from "../models/Role.js";
 import Holiday from "../models/Holiday.js";
+import CompletedTimesheetDraft from "../models/CompletedTimesheetDraft.js";
 
 // =====================================================
 // COMMON HELPERS
@@ -2686,8 +2687,6 @@ export const syncCompletedDrafts = async (req, res) => {
   }
 };
 
-
-
 // =====================================================
 // EMPLOYEE-WISE DAILY WORKING HOURS & STATUS
 // Dynamic Date Range - Frontend Controlled
@@ -3169,6 +3168,97 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       message:
         "Failed to fetch employee work summary.",
       error: error.message,
+    });
+  }
+};
+
+// =============================================
+// SAVE COMPLETED TASK TO TEMPORARY COLLECTION
+// =============================================
+
+export const saveCompletedDraftForAutoSync = async (
+  req,
+  res
+) => {
+  try {
+    if (!isEmployee(req)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only employees can save completed drafts.",
+      });
+    }
+
+    const companyId = req.user?.companyId;
+    const employeeId = getEmployeeId(req);
+
+    if (
+      !isValidObjectId(companyId) ||
+      !isValidObjectId(employeeId)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Employee authentication details are missing.",
+      });
+    }
+
+    const { draft } = req.body;
+
+    if (
+      !draft ||
+      draft.taskStatus !== "Completed" ||
+      !draft.clientTimesheetId
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Only completed drafts can be saved.",
+      });
+    }
+
+    const employee = await Employee.findOne({
+      _id: employeeId,
+      companyId,
+    });
+
+    if (!employee) {
+      return res.status(404).json({
+        success: false,
+        message: "Employee not found.",
+      });
+    }
+
+    await CompletedTimesheetDraft.findOneAndUpdate(
+      {
+        companyId,
+        employeeId: employee._id,
+        clientTimesheetId: draft.clientTimesheetId,
+      },
+      {
+        $set: {
+          draft,
+        },
+        $setOnInsert: {
+          companyId,
+          employeeId: employee._id,
+          clientTimesheetId: draft.clientTimesheetId,
+        },
+      },
+      {
+        upsert: true,
+        new: true,
+        runValidators: true,
+      }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Completed draft saved for automatic sync.",
+    });
+  } catch (error) {
+    console.error("Save Completed Draft Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to save completed draft.",
     });
   }
 };

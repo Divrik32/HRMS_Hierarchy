@@ -25,6 +25,7 @@ import { startWeeklyTimesheetReminderCron } from "./services/weeklyTimesheetRemi
 import { startLeaveAccrualJob } from "./jobs/leaveAccrualJob.js";
 import { createPersonalProjectsForAllCompanies } from "./scripts/createPersonalProjects.js";
 import { seedLastWeekTimesheets } from "./scripts/seedLastWeekTimesheets.js";
+import { startCompletedTimesheetAutoSaveJob } from "./jobs/completedTimesheetAutoSaveJob.js";
 dotenv.config();
 
 dns.setServers(["1.1.1.1", "8.8.8.8"]);
@@ -92,6 +93,7 @@ const startServer = async () => {
     app.listen(PORT, () => {
       console.log(`HRMS Server running on port ${PORT}`);
       startWeeklyTimesheetReminderCron();
+      startCompletedTimesheetAutoSaveJob();
     });
   } catch (error) {
     console.error("Server startup failed:", error);

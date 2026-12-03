@@ -223,6 +223,8 @@ export default function Timesheet() {
   const dispatch = useDispatch();
   const [employeeScopeKey, setEmployeeScopeKey] = useState(null);
   const autoInlineRowRef = useRef(null);
+  // Prevent duplicate backup API calls
+const backedUpDraftsRef = useRef(new Set());
   const timesheetDrafts = useSelector((state) =>
     employeeScopeKey
       ? selectTimesheetDrafts(state, employeeScopeKey)
@@ -308,6 +310,58 @@ const loadData = useCallback(async () => {
   useEffect(() => {
     loadData();
   }, [loadData]);
+  // =============================================
+// AUTO BACKUP ALL COMPLETED REDUX DRAFTS
+// =============================================
+
+useEffect(() => {
+  if (!employeeScopeKey || completedDrafts.length === 0) {
+    return;
+  }
+
+  const backupCompletedDrafts = async () => {
+    for (const draft of completedDrafts) {
+      const clientTimesheetId = draft.clientTimesheetId;
+
+      if (!clientTimesheetId) continue;
+
+      // Already backed up or request in progress
+      if (backedUpDraftsRef.current.has(clientTimesheetId)) {
+        continue;
+      }
+
+      // Mark as processing
+      backedUpDraftsRef.current.add(clientTimesheetId);
+
+      try {
+        await api.post(
+          "/timesheets/save-completed-draft",
+          {
+            draft,
+          }
+        );
+
+        console.log(
+          "Completed draft backed up:",
+          clientTimesheetId
+        );
+
+      } catch (error) {
+        // Allow retry if backup fails
+        backedUpDraftsRef.current.delete(clientTimesheetId);
+
+        console.error(
+          "Completed draft backup failed:",
+          clientTimesheetId,
+          error.response?.data || error.message
+        );
+      }
+    }
+  };
+
+  backupCompletedDrafts();
+
+}, [employeeScopeKey, completedDrafts]);
 
   /* ---------- create ---------- */
   /* ---------- Inline Rows ---------- */
