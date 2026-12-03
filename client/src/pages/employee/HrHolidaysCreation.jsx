@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -137,8 +136,8 @@ const formatShort = (key) => {
 // =====================================================
 
 const HrHolidaysCreation = () => {
+  const { companyId: routeCompanyId } = useParams();
   const [companyId, setCompanyId] = useState("");
-
   const today = todayKey();
   const todayParts = parseKey(today);
 
@@ -147,7 +146,8 @@ const HrHolidaysCreation = () => {
   // =====================================================
 
   const [holidays, setHolidays] = useState([]);
-
+  const [leaves, setLeaves] = useState([]);
+  const [leavesLoading, setLeavesLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
@@ -175,22 +175,39 @@ const loadHolidays = useCallback(async () => {
   try {
     setLoading(true);
 
-    // First get logged-in employee profile
-    const profileResponse = await api.get("/employees/profile/me");
+    let activeCompanyId = routeCompanyId;
+    let holidaysUrl = "";
 
-    const employee = profileResponse.data?.employee;
+    // SUPER ADMIN
+    if (routeCompanyId) {
+      activeCompanyId = routeCompanyId;
 
-    const loggedInCompanyId =
-      employee?.companyId?._id || employee?.companyId;
-
-    if (!loggedInCompanyId) {
-      throw new Error("Company ID not found in employee profile.");
+      holidaysUrl = `/holidays/company/${activeCompanyId}/all`;
     }
 
-    setCompanyId(loggedInCompanyId);
+    // HR / HEAD RECRUITER
+    else {
+      const profileResponse = await api.get("/employees/profile/me");
 
-    // Then get company holidays
-    const { data } = await api.get("/holidays/employee/all");
+      const employee = profileResponse.data?.employee;
+
+      activeCompanyId =
+        employee?.companyId?._id || employee?.companyId;
+
+      if (!activeCompanyId) {
+        throw new Error("Company ID not found in employee profile.");
+      }
+
+      holidaysUrl = "/holidays/employee/all";
+    }
+
+    if (!activeCompanyId) {
+      throw new Error("Company ID not found.");
+    }
+
+    setCompanyId(activeCompanyId);
+
+    const { data } = await api.get(holidaysUrl);
 
     if (data.success) {
       const formattedHolidays = (data.holidays || []).map(
@@ -207,6 +224,8 @@ const loadHolidays = useCallback(async () => {
       setHolidays(formattedHolidays);
     }
   } catch (error) {
+    console.error("Load Holidays Error:", error);
+
     toast.error(
       error.response?.data?.message ||
         error.message ||
@@ -215,11 +234,75 @@ const loadHolidays = useCallback(async () => {
   } finally {
     setLoading(false);
   }
-}, []);
+}, [routeCompanyId]);
 
   useEffect(() => {
     loadHolidays();
   }, [loadHolidays]);
+// =====================================================
+// LOAD APPROVED EMPLOYEE LEAVES
+// =====================================================
+
+// =====================================================
+// LOAD APPROVED EMPLOYEE LEAVES
+// =====================================================
+
+const loadLeaves = useCallback(async () => {
+  try {
+    setLeavesLoading(true);
+
+    // SUPER ADMIN / COMPANY HR API
+    const leavesUrl = routeCompanyId
+      ? "/leaves/super-admin/all-employee-leaves"
+      : "/leaves/all-employee-leaves";
+
+    const { data } = await api.get(leavesUrl);
+
+    if (!data.success) {
+      throw new Error(
+        data.message || "Failed to load leaves."
+      );
+    }
+
+    const approvedLeaves = (data.requests || [])
+      .filter((leave) => leave.status === "Approved")
+      .map((leave) => {
+        const employee = leave.employeeId;
+
+        return {
+          id: leave._id,
+          name: employee?.name || "Unknown Employee",
+          empId: employee?.empId || "",
+          type: leave.leaveType || "Unpaid Leave",
+          dates: (leave.leaveDates || []).map((item) =>
+            String(item.date).slice(0, 10)
+          ),
+        };
+      });
+
+    setLeaves(approvedLeaves);
+
+  } catch (error) {
+    console.error("Load Leaves Error:", error);
+
+    toast.error(
+      error.response?.data?.message ||
+        error.message ||
+        "Failed to load employee leaves."
+    );
+  } finally {
+    setLeavesLoading(false);
+  }
+}, [routeCompanyId]);
+
+useEffect(() => {
+  loadLeaves();
+}, [loadLeaves]);
+
+
+useEffect(() => {
+  loadLeaves();
+}, [loadLeaves]);
 
   // =====================================================
   // 2. DERIVED DATA
@@ -235,55 +318,24 @@ const loadHolidays = useCallback(async () => {
     return map;
   }, [holidays]);
 
-  // Leave sample data (leave API এখনো integrate করা হয়নি)
-  const LEAVES_OUT = [
-    {
-      name: "Rohan Gupta",
-      type: "Annual leave",
-      start: "2026-11-30",
-      end: "2026-12-04",
-    },
-    {
-      name: "Nikhil Verma",
-      type: "Sick leave",
-      start: "2026-11-30",
-      end: "2026-12-01",
-    },
-    {
-      name: "Tara Kapoor",
-      type: "Casual leave",
-      start: "2026-12-03",
-      end: "2026-12-03",
-    },
-    {
-      name: "Dev Patel",
-      type: "Sick leave",
-      start: "2026-12-02",
-      end: "2026-12-02",
-    },
-    {
-      name: "Ananya Rao",
-      type: "Annual leave",
-      start: "2026-12-14",
-      end: "2026-12-24",
-    },
-  ];
+// =====================================================
+// APPROVED LEAVES BY DATE
+// =====================================================
+const leavesByDate = useMemo(() => {
+  const map = {};
 
-  const leavesByDate = useMemo(() => {
-    const map = {};
+  leaves.forEach((leave) => {
+    leave.dates.forEach((date) => {
+      if (!map[date]) {
+        map[date] = [];
+      }
 
-    LEAVES_OUT.forEach((leave) => {
-      eachDate(leave.start, leave.end).forEach((date) => {
-        if (!map[date]) {
-          map[date] = [];
-        }
-
-        map[date].push(leave);
-      });
+      map[date].push(leave);
     });
+  });
 
-    return map;
-  }, []);
+  return map;
+}, [leaves]);
 
   // =====================================================
   // 3. CALENDAR DATA
@@ -906,41 +958,59 @@ const loadHolidays = useCallback(async () => {
             )}
 
             {/* OUT ON LEAVE */}
+{/* OUT ON LEAVE */}
 
-            <h3 className="mb-1 mt-6 text-sm font-bold text-slate-900">
-              Out on leave
-            </h3>
+<h3 className="mb-1 mt-6 text-sm font-bold text-slate-900">
+  Out on leave
+</h3>
 
-            {selectedLeaves.length === 0 ? (
+{leavesLoading ? (
 
-              <p className="py-3 text-sm text-slate-400">
-                Nobody is on leave.
-              </p>
+  <p className="py-3 text-sm text-slate-400">
+    Loading employee leaves...
+  </p>
 
-            ) : (
+) : selectedLeaves.length === 0 ? (
 
-              <div className="divide-y divide-slate-100">
+  <p className="py-3 text-sm text-slate-400">
+    Nobody is on leave.
+  </p>
 
-                {selectedLeaves.map((leave) => (
+) : (
 
-                  <div
-                    key={leave.name}
-                    className="py-3"
-                  >
-                    <p className="text-sm font-medium text-slate-900">
-                      {leave.name}
-                    </p>
+  <div className="divide-y divide-slate-100">
 
-                    <p className="text-xs text-slate-500">
-                      {leave.type}
-                    </p>
-                  </div>
+    {selectedLeaves.map((leave) => (
 
-                ))}
+      <div
+        key={`${leave.id}-${selectedDate}`}
+        className="flex items-center justify-between gap-3 py-3"
+      >
 
-              </div>
+        <div className="min-w-0">
 
-            )}
+          <p className="truncate text-sm font-semibold text-slate-900">
+            {leave.name}
+          </p>
+
+          <p className="text-xs text-slate-500">
+            {leave.empId && `${leave.empId} · `}
+            {leave.type}
+          </p>
+
+        </div>
+
+        <span className="shrink-0 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700">
+          On leave
+        </span>
+
+      </div>
+
+    ))}
+
+  </div>
+
+)}
 
           </div>
 

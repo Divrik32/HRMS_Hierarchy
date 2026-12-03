@@ -270,7 +270,7 @@ const EmployeeSidebar = ({ open, employee, onLogout, setSidebarOpen }) => {
           },
           {
             label: "Create Holidays",
-            path: `${basePath}/hr-holidays-creation`,
+            path: `${basePath}/holidays-creation`,
             icon: CalendarPlus,
           },
         ]

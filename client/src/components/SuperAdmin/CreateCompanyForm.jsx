@@ -290,7 +290,6 @@ setLoading(true);
   </div>
 </div>
 
-
 <div>
   <label className="block text-sm font-medium mb-2">
     Phone Number *
@@ -347,7 +346,6 @@ setLoading(true);
     }
   `}</style>
 </div>
-
 
           <div>
             <label className="block text-sm font-medium mb-2">

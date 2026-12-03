@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import {
@@ -20,6 +20,9 @@ import {
   RefreshCw,
   AlertCircle,
   LoaderCircle,
+  ChevronDown,
+  Search,
+  X,
 } from "lucide-react";
 
 import api from "../../api/axios";
@@ -63,7 +66,11 @@ const EfficiencyGraph = () => {
   const [dateRange, setDateRange] = useState(getDefaultDates);
   const [graphData, setGraphData] = useState([]);
   const [dates, setDates] = useState([]);
-  const [searchEmployee, setSearchEmployee] = useState("");
+  const [selectedIds, setSelectedIds] = useState([]);
+const [peopleSearch, setPeopleSearch] = useState("");
+const [peopleOpen, setPeopleOpen] = useState(false);
+
+const peopleRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -121,23 +128,97 @@ const EfficiencyGraph = () => {
       [field]: value,
     }));
   };
-  const filteredGraphData = useMemo(() => {
-  const search = searchEmployee.trim().toLowerCase();
+// ALL EMPLOYEES
+const allPeople = useMemo(() => {
+  return graphData.map((employee) => ({
+    id: String(employee.employeeId),
+    name: employee.employeeName || "Unknown Employee",
+    empId: employee.empId || "",
+    email: employee.email || employee.employeeEmail || "",
+  }));
+}, [graphData]);
 
-  if (!search) return graphData;
+// SEARCH PEOPLE
+const visiblePeople = useMemo(() => {
+  const search = peopleSearch.trim().toLowerCase();
 
-  return graphData.filter((employee) => {
-    const name = employee.employeeName || "";
-    const email = employee.email || employee.employeeEmail || "";
-    const empId = employee.empId || "";
+  if (!search) return allPeople;
 
-    return (
-      name.toLowerCase().includes(search) ||
-      email.toLowerCase().includes(search) ||
-      empId.toLowerCase().includes(search)
-    );
-  });
-}, [graphData, searchEmployee]);
+  return allPeople.filter((person) =>
+    person.name.toLowerCase().includes(search) ||
+    person.empId.toLowerCase().includes(search) ||
+    person.email.toLowerCase().includes(search)
+  );
+}, [allPeople, peopleSearch]);
+
+// SELECTED PEOPLE
+const selectedPeople = useMemo(() => {
+  return allPeople.filter((person) =>
+    selectedIds.includes(person.id)
+  );
+}, [allPeople, selectedIds]);
+
+// SELECT ALL CHECK
+const allSelected =
+  allPeople.length > 0 &&
+  allPeople.every((person) => selectedIds.includes(person.id));
+
+// DROPDOWN LABEL
+const peopleLabel =
+  selectedIds.length === 0
+    ? "Select employees"
+    : selectedIds.length === allPeople.length
+      ? "All Employees"
+      : `${selectedIds.length} Employees Selected`;
+
+// TOGGLE SINGLE EMPLOYEE
+const togglePerson = (id) => {
+  setSelectedIds((previous) =>
+    previous.includes(id)
+      ? previous.filter((item) => item !== id)
+      : [...previous, id]
+  );
+};
+
+// SELECT ALL
+const toggleSelectAll = () => {
+  setSelectedIds((previous) =>
+    allSelected
+      ? []
+      : allPeople.map((person) => person.id)
+  );
+};
+
+// CLEAR
+const clearSelection = () => {
+  setSelectedIds([]);
+  setPeopleSearch("");
+};
+
+// ONLY SELECTED EMPLOYEES
+const filteredGraphData = useMemo(() => {
+  return graphData.filter((employee) =>
+    selectedIds.includes(String(employee.employeeId))
+  );
+}, [graphData, selectedIds]);
+
+// CLOSE DROPDOWN ON OUTSIDE CLICK
+useEffect(() => {
+  const handleClickOutside = (event) => {
+    if (
+      peopleRef.current &&
+      !peopleRef.current.contains(event.target)
+    ) {
+      setPeopleOpen(false);
+    }
+  };
+
+  document.addEventListener("mousedown", handleClickOutside);
+
+  return () => {
+    document.removeEventListener("mousedown", handleClickOutside);
+  };
+}, []);
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
@@ -241,29 +322,169 @@ const EfficiencyGraph = () => {
         </div>
       )}
 
-      {/* Employee Search */}
+{/* EMPLOYEE SELECTION */}
 <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-  <label
-    htmlFor="employee-search"
-    className="mb-2 block text-sm font-semibold text-slate-700"
-  >
-    Search Employee
-  </label>
 
-  <input
-    id="employee-search"
-    type="text"
-    value={searchEmployee}
-    onChange={(e) => setSearchEmployee(e.target.value)}
-    placeholder="Search by employee name, email or employee ID..."
-    className="w-full rounded-lg border border-slate-300 px-4 py-2.5 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-  />
+  <div className="mb-4">
+    <h2 className="text-lg font-bold text-slate-800">
+      Select Employees
+    </h2>
 
-  {searchEmployee.trim() && (
-    <p className="mt-2 text-xs text-slate-500">
-      Showing {filteredGraphData.length} of {graphData.length} Employees
+    <p className="mt-1 text-sm text-slate-500">
+      Select employees to view their individual daily efficiency charts.
     </p>
+  </div>
+
+  {/* PEOPLE DROPDOWN */}
+  <div ref={peopleRef} className="relative">
+
+    <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+      People
+    </label>
+
+    <button
+      type="button"
+      onClick={() => setPeopleOpen((open) => !open)}
+      disabled={loading || allPeople.length === 0}
+      aria-haspopup="listbox"
+      aria-expanded={peopleOpen}
+      className="flex h-10 w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-100 disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      <span className="truncate">{peopleLabel}</span>
+
+      <ChevronDown
+        size={16}
+        className={`shrink-0 text-slate-500 transition-transform ${
+          peopleOpen ? "rotate-180" : ""
+        }`}
+      />
+    </button>
+
+    {peopleOpen && (
+      <div className="absolute left-0 right-0 z-50 mt-1.5 overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800 shadow-xl">
+
+        {/* SEARCH */}
+        <div className="relative border-b border-slate-100 p-2">
+
+          <Search
+            size={14}
+            className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+
+          <input
+            type="text"
+            value={peopleSearch}
+            onChange={(e) => setPeopleSearch(e.target.value)}
+            placeholder="Search people"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-sm outline-none focus:border-blue-500"
+          />
+
+        </div>
+
+        {/* SELECT ALL */}
+        <label className="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50">
+
+          <input
+            type="checkbox"
+            checked={allSelected}
+            onChange={toggleSelectAll}
+            className="h-4 w-4 cursor-pointer accent-blue-600"
+          />
+
+          Select all
+
+        </label>
+
+        {/* EACH PERSON */}
+        <div className="max-h-56 overflow-y-auto">
+
+          {visiblePeople.length === 0 ? (
+            <p className="px-4 py-3 text-sm text-slate-500">
+              No people match your search.
+            </p>
+          ) : (
+            visiblePeople.map((person) => (
+
+              <label
+                key={person.id}
+                className="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-slate-50"
+              >
+
+                <input
+                  type="checkbox"
+                  checked={selectedIds.includes(person.id)}
+                  onChange={() => togglePerson(person.id)}
+                  className="h-4 w-4 cursor-pointer accent-blue-600"
+                />
+
+                <span className="truncate">
+                  {person.name}
+                </span>
+
+                {person.empId && (
+                  <span className="ml-auto shrink-0 text-xs text-slate-400">
+                    {person.empId}
+                  </span>
+                )}
+
+              </label>
+
+            ))
+          )}
+
+        </div>
+      </div>
+    )}
+
+  </div>
+
+  {/* SELECTED PEOPLE PILLS */}
+  {selectedPeople.length > 0 && (
+    <div className="mt-3 flex max-h-24 flex-wrap gap-2 overflow-y-auto">
+
+      {selectedPeople.map((person) => (
+
+        <span
+          key={person.id}
+          className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 py-1 pl-3 pr-2 text-xs font-semibold text-blue-800"
+        >
+
+          {person.name}
+
+          <button
+            type="button"
+            onClick={() => togglePerson(person.id)}
+            aria-label={`Remove ${person.name}`}
+            className="flex h-4 w-4 items-center justify-center rounded-full hover:bg-blue-200"
+          >
+            <X size={12} />
+          </button>
+
+        </span>
+
+      ))}
+
+    </div>
   )}
+
+  {/* ACTION BUTTONS */}
+  <div className="mt-4 flex items-center justify-between gap-2">
+
+    <span className="text-xs text-slate-500">
+      {selectedIds.length} of {allPeople.length} selected
+    </span>
+
+    <button
+      type="button"
+      onClick={clearSelection}
+      disabled={selectedIds.length === 0}
+      className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      Clear
+    </button>
+
+  </div>
+
 </section>
 
 {/* Employee Efficiency Analytics */}

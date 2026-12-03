@@ -166,14 +166,14 @@ const projectSchema = new mongoose.Schema(
 );
 
 // Generate projectCode automatically when not provided
-projectSchema.pre("validate", function () {
-  if (!this.projectCode && this.projectName && this.clientName) {
-    this.projectCode = generateProjectCode(
-      this.projectName,
-      this.clientName
-    );
-  }
-});
+// projectSchema.pre("validate", function () {
+//   if (!this.projectCode && this.projectName && this.clientName) {
+//     this.projectCode = generateProjectCode(
+//       this.projectName,
+//       this.clientName
+//     );
+//   }
+// });
 
 // A project name must be unique within a company
 projectSchema.index(

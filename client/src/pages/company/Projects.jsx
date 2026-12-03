@@ -1498,13 +1498,14 @@ const Projects = () => {
                 </div>
 
                 <div>
-                  <label className={labelClass}>Project Code</label>
+                  <label className={labelClass}>Project Code *</label>
                   <input
-                    disabled={modal === "edit"}
+                    required
+                    // disabled={modal === "edit"}
                     value={form.projectCode}
                     onChange={(e) => updateForm("projectCode", e.target.value)}
                     className={inputClass}
-                    placeholder="Auto generated or enter code"
+                    placeholder="Enter project code"
                   />
                 </div>
 

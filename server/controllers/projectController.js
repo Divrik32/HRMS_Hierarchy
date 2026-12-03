@@ -100,6 +100,12 @@ export const createProject = async (req, res) => {
           "Project name, client name and valid company information are required",
       });
     }
+    if (typeof projectCode !== "string" || !projectCode.trim()) {
+  return res.status(400).json({
+    success: false,
+    message: "Project Code is required",
+  });
+}
 
     if (!Array.isArray(employeeAccess) || !Array.isArray(modules)) {
       return res.status(400).json({
@@ -169,6 +175,7 @@ export const createProject = async (req, res) => {
 
     const projectData = {
       projectName: projectName.trim(),
+      projectCode: projectCode.trim().toUpperCase(),
       clientName: clientName.trim(),
       projectDetails: projectDetails?.trim() || "",
       remarks: remarks?.trim() || "",
@@ -182,9 +189,9 @@ export const createProject = async (req, res) => {
       modules: cleanModules,
     };
 
-    if (typeof projectCode === "string" && projectCode.trim()) {
-      projectData.projectCode = projectCode.trim().toUpperCase();
-    }
+    // if (typeof projectCode === "string" && projectCode.trim()) {
+    //   projectData.projectCode = projectCode.trim().toUpperCase();
+    // }
 
     const project = await Project.create(projectData);
 

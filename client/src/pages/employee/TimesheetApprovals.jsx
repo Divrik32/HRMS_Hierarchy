@@ -297,25 +297,75 @@ export default function TimesheetApprovals() {
   }, [viewEmployeeId, showRejectModal]);
 
   /* ---------- Actions ---------- */
-  const handleApprove = async (item, btn) => {
-    const confirmed = window.confirm(
-      `Approve the timesheet of ${item.employeeId?.name || "this employee"}?`
-    );
-    if (!confirmed) return;
 
-    burstGlitter(btn);
-    setActionId(item._id);
+const handleApprove = (item, btn) => {
+  const toastId = `approve-${item._id}`;
 
-    try {
-      await api.patch(`/timesheets/${item._id}/audit`, { approvalStatus: "Approved" });
-      toast.success("Timesheet approved successfully.");
-      await loadApprovals(true);
-    } catch (err) {
-      toast.error(err.response?.data?.message || "Failed to approve timesheet.");
-    } finally {
-      setActionId("");
+  // Prevent duplicate confirmation toasts
+  if (toast.isActive(toastId)) return;
+
+  toast(
+    ({ closeToast }) => (
+      <div className="min-w-[270px]">
+        <p className="mb-1 font-semibold text-slate-800">
+          Are you sure you want to approve?
+        </p>
+
+        <p className="mb-3 text-sm text-slate-600">
+          Approve the timesheet of {item.employeeId?.name || "this employee"}?
+        </p>
+
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={closeToast}
+            className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              closeToast();
+
+              burstGlitter(btn);
+              setActionId(item._id);
+
+              try {
+                await api.patch(`/timesheets/${item._id}/audit`, {
+                  approvalStatus: "Approved",
+                });
+
+                toast.success("Timesheet approved successfully.");
+                await loadApprovals(true);
+              } catch (err) {
+                toast.error(
+                  err.response?.data?.message ||
+                    "Failed to approve timesheet."
+                );
+              } finally {
+                setActionId("");
+              }
+            }}
+            className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            Yes, Approve
+          </button>
+        </div>
+      </div>
+    ),
+    {
+      toastId,
+      position: "top-center",
+      autoClose: false,
+      closeOnClick: false,
+      closeButton: false,
+      draggable: false,
     }
-  };
+  );
+};
+
 
   const openRejectModal = (item) => {
     setSelectedTimesheet(item);

@@ -167,6 +167,10 @@ const router = createBrowserRouter([
         path: "attendance",
         element: <CompanyAttendanceChecker />,
       },
+            {
+  path: "holidays-creation",
+  element: <HrHolidaysCreation />,
+},
       {
         path: "absent",
         element: <AbsentManagement />,
@@ -249,7 +253,7 @@ const router = createBrowserRouter([
         element: <MyAttendance />,
       },
       {
-  path: "hr-holidays-creation",
+  path: "holidays-creation",
   element: <HrHolidaysCreation />,
 },
       {

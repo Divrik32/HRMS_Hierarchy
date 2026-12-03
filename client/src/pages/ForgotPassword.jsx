@@ -36,7 +36,7 @@ const ForgotPassword = () => {
   const [loading, setLoading] = useState(false);
 
   const otpRefs = useRef([]);
-
+  const otpVerificationRef = useRef(false);
   const normalizedEmail = email.trim().toLowerCase();
   const currentStepIndex = steps.findIndex((s) => s.key === step);
 
@@ -57,21 +57,67 @@ const ForgotPassword = () => {
     otpRefs.current[safeIndex]?.focus();
   };
 
-  const handleOtpChange = (index, value) => {
-    const digit = value.replace(/\D/g, "").slice(-1);
+const verifyOtpAutomatically = async (code) => {
+  if (!/^\d{6}$/.test(code)) return;
+  if (otpVerificationRef.current) return;
 
-    if (!digit) return;
+  otpVerificationRef.current = true;
+  setLoading(true);
 
+  try {
+    const response = await api.post("/auth/verify-otp", {
+      email: normalizedEmail,
+      otp: code,
+    });
+
+    if (!response.data.success) {
+      throw new Error(
+        response.data.message || "Invalid OTP. Please try again."
+      );
+    }
+
+    toast.success("OTP verified successfully.");
+    setStep("password");
+  } catch (err) {
+    toast.error(
+      err.response?.data?.message ||
+        err.message ||
+        "Invalid OTP. Please try again."
+    );
+  } finally {
+    otpVerificationRef.current = false;
+    setLoading(false);
+  }
+};
+
+const handleOtpChange = (index, value) => {
+  const digits = value.replace(/\D/g, "");
+
+  if (!digits) return;
+
+  let updated;
+
+  // Browser OTP autofill / multiple digit input
+  if (digits.length > 1) {
+    updated = (otp.slice(0, index) + digits).slice(0, OTP_LENGTH);
+  } else {
     const position = Math.min(index, otp.length);
-    const updated = (
+
+    updated = (
       otp.slice(0, position) +
-      digit +
+      digits +
       otp.slice(position + 1)
     ).slice(0, OTP_LENGTH);
+  }
 
-    setOtp(updated);
-    focusBox(position + 1);
-  };
+  setOtp(updated);
+
+  if (updated.length === OTP_LENGTH) {
+    verifyOtpAutomatically(updated);
+  } else {
+    focusBox(updated.length);
+  }
+};
 
   const handleOtpKeyDown = (index, e) => {
     if (e.key === "Backspace") {
@@ -93,19 +139,24 @@ const ForgotPassword = () => {
     }
   };
 
-  const handleOtpPaste = (e) => {
-    e.preventDefault();
+const handleOtpPaste = (e) => {
+  e.preventDefault();
 
-    const pasted = e.clipboardData
-      .getData("text")
-      .replace(/\D/g, "")
-      .slice(0, OTP_LENGTH);
+  const pasted = e.clipboardData
+    .getData("text")
+    .replace(/\D/g, "")
+    .slice(0, OTP_LENGTH);
 
-    if (!pasted) return;
+  if (!pasted) return;
 
-    setOtp(pasted);
-    focusBox(pasted.length >= OTP_LENGTH ? OTP_LENGTH - 1 : pasted.length);
-  };
+  setOtp(pasted);
+
+  if (pasted.length === OTP_LENGTH) {
+    verifyOtpAutomatically(pasted);
+  } else {
+    focusBox(pasted.length);
+  }
+};
 
   // =========================================
   // COMMON FORGOT PASSWORD
@@ -155,42 +206,10 @@ const ForgotPassword = () => {
   // COMMON VERIFY OTP
   // =========================================
 
-  const handleVerifyOtp = async (e) => {
-    e.preventDefault();
-
-    if (!/^\d{6}$/.test(otp.trim())) {
-      toast.error("Please enter a valid 6-digit OTP.");
-      return;
-    }
-
-    if (loading) return;
-
-    setLoading(true);
-
-    try {
-      const response = await api.post("/auth/verify-otp", {
-        email: normalizedEmail,
-        otp: otp.trim(),
-      });
-
-      if (!response.data.success) {
-        throw new Error(
-          response.data.message || "OTP verification failed."
-        );
-      }
-
-      toast.success("OTP verified successfully.");
-      setStep("password");
-    } catch (err) {
-      toast.error(
-        err.response?.data?.message ||
-          err.message ||
-          "Unable to verify OTP."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+const handleVerifyOtp = (e) => {
+  e.preventDefault();
+  verifyOtpAutomatically(otp.trim());
+};
 
   // =========================================
   // COMMON RESEND OTP
@@ -541,13 +560,13 @@ const ForgotPassword = () => {
                   </p>
                 </div>
 
-                <button
+                {/* <button
                   type="submit"
                   disabled={loading}
                   className={primaryBtn}
                 >
                   {loading ? "Verifying..." : "Verify OTP"}
-                </button>
+                </button> */}
 
                 <div className="space-y-2 text-center text-sm text-black-500">
                   <p>

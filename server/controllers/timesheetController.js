@@ -2220,13 +2220,26 @@ export const getMyTimesheetWeeklyStatus = async (req, res) => {
   }
 };
 
+
 export const respondToRejection = async (req, res) => {
   try {
     const { id } = req.params;
-    const { response, reason, field, value } = req.body;
+
+    const {
+      response,
+      reason,
+      taskType,
+      task,
+      description,
+      estimatedTime,
+    } = req.body;
 
     const employeeId = getEmployeeId(req);
     const companyId = getCompanyId(req);
+
+    // =========================================
+    // AUTHENTICATION
+    // =========================================
 
     if (!isEmployee(req)) {
       return res.status(403).json({
@@ -2235,6 +2248,20 @@ export const respondToRejection = async (req, res) => {
       });
     }
 
+    if (
+      !isValidObjectId(employeeId) ||
+      !isValidObjectId(companyId)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Employee authentication details are missing.",
+      });
+    }
+
+    // =========================================
+    // VALIDATE TIMESHEET ID
+    // =========================================
+
     if (!isValidObjectId(id)) {
       return res.status(400).json({
         success: false,
@@ -2242,12 +2269,20 @@ export const respondToRejection = async (req, res) => {
       });
     }
 
+    // =========================================
+    // VALIDATE RESPONSE
+    // =========================================
+
     if (!["Accepted", "Disagreed"].includes(response)) {
       return res.status(400).json({
         success: false,
         message: "Response must be Accepted or Disagreed.",
       });
     }
+
+    // =========================================
+    // FIND TIMESHEET
+    // =========================================
 
     const timesheet = await Timesheet.findOne({
       _id: id,
@@ -2269,106 +2304,95 @@ export const respondToRejection = async (req, res) => {
       });
     }
 
-    const allowedFields = [
-      "estimatedTime",
-      "idleTime",
-      "taskType",
-      "projectId",
-      "task",
-      "description",
-      "remarks.delayFast",
-      "remarks.reason",
-    ];
+    // =========================================
+    // ACCEPTED — UPDATE FOUR FIELDS TOGETHER
+    // =========================================
 
-    // ACCEPTED: At least one field must be changed.
     if (response === "Accepted") {
-      if (!field || !allowedFields.includes(field)) {
+      const allowedTaskTypes = [
+        "Project",
+        "Learning",
+        "Training",
+      ];
+
+      const allowedTasks = [
+        "Testing",
+        "Development",
+        "Learning",
+        "Graphics",
+        "Management",
+        "Meeting",
+      ];
+
+      // Task Type validation
+      if (!allowedTaskTypes.includes(taskType)) {
         return res.status(400).json({
           success: false,
-          message: "Please select a field to update.",
+          message: "Invalid task type.",
         });
       }
 
-      if (value === undefined || value === null || value === "") {
+      // Task / Module validation
+      if (!allowedTasks.includes(task)) {
         return res.status(400).json({
           success: false,
-          message: "Updated field value is required.",
+          message: "Invalid task or module.",
         });
       }
 
-      // Apply the accepted field update.
-      if (field === "estimatedTime" || field === "idleTime") {
-        const numericValue = Number(value);
-
-        if (!Number.isFinite(numericValue) || numericValue < 0) {
-          return res.status(400).json({
-            success: false,
-            message: "Please enter a valid non-negative number.",
-          });
-        }
-
-        timesheet.set(field, numericValue);
-      } else if (field === "taskType") {
-        if (!["Project", "Learning", "Training"].includes(value)) {
-          return res.status(400).json({
-            success: false,
-            message: "Invalid task type.",
-          });
-        }
-
-        timesheet.taskType = value;
-      } else if (field === "projectId") {
-        if (!isValidObjectId(value)) {
-          return res.status(400).json({
-            success: false,
-            message: "Invalid project ID.",
-          });
-        }
-
-        const project = await Project.findOne({
-          _id: value,
-          companyId,
-          status: "active",
+      // Description validation
+      if (
+        typeof description !== "string" ||
+        !description.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Description cannot be empty.",
         });
-
-        if (!project) {
-          return res.status(404).json({
-            success: false,
-            message: "Active project not found.",
-          });
-        }
-
-        timesheet.projectId = value;
-      } else if (field === "task" || field === "description") {
-        if (!String(value).trim()) {
-          return res.status(400).json({
-            success: false,
-            message: `${field} cannot be empty.`,
-          });
-        }
-
-        timesheet.set(field, String(value).trim());
-      } else if (field === "remarks.delayFast") {
-        timesheet.remarks = timesheet.remarks || {};
-        timesheet.remarks.delayFast = value;
-      } else if (field === "remarks.reason") {
-        timesheet.remarks = timesheet.remarks || {};
-        timesheet.remarks.reason = value;
       }
 
-      if (field === "estimatedTime") {
-        const calculated = calculateTaskTime(timesheet);
+      // Estimated Time validation
+      // Stored in minutes
+      const estimatedMinutes = getMinutes(estimatedTime);
 
-        if (calculated && typeof calculated === "object") {
-          if (calculated.totalCompletionTime !== undefined) {
-            timesheet.totalCompletionTime =
-              calculated.totalCompletionTime;
-          }
+      if (
+        estimatedMinutes === null ||
+        estimatedMinutes <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Estimated time must be a positive number of minutes.",
+        });
+      }
 
-          if (calculated.efficiency !== undefined) {
-            timesheet.efficiency = calculated.efficiency;
-          }
-        }
+      // =====================================
+      // UPDATE ALL FOUR FIELDS
+      // =====================================
+
+      timesheet.taskType = taskType;
+      timesheet.task = task;
+      timesheet.description = description.trim();
+      timesheet.estimatedTime = estimatedMinutes;
+
+      // =====================================
+      // RECALCULATE TIME / EFFICIENCY
+      // =====================================
+
+      try {
+        calculateTaskTime(timesheet);
+      } catch (error) {
+        return res.status(400).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
+      // =====================================
+      // EMPLOYEE RESPONSE HISTORY
+      // =====================================
+
+      if (!Array.isArray(timesheet.employeeResponseHistory)) {
+        timesheet.employeeResponseHistory = [];
       }
 
       timesheet.employeeResponseHistory.push({
@@ -2378,7 +2402,10 @@ export const respondToRejection = async (req, res) => {
       });
     }
 
-    // DISAGREED: Explanation is mandatory; field change is not required.
+    // =========================================
+    // DISAGREED — EXISTING FUNCTIONALITY
+    // =========================================
+
     if (response === "Disagreed") {
       const explanation = String(reason || "").trim();
 
@@ -2389,6 +2416,10 @@ export const respondToRejection = async (req, res) => {
         });
       }
 
+      if (!Array.isArray(timesheet.employeeResponseHistory)) {
+        timesheet.employeeResponseHistory = [];
+      }
+
       timesheet.employeeResponseHistory.push({
         response: "Disagreed",
         reason: explanation,
@@ -2396,7 +2427,10 @@ export const respondToRejection = async (req, res) => {
       });
     }
 
-    // Both responses resubmit the timesheet.
+    // =========================================
+    // RESUBMIT TIMESHEET
+    // =========================================
+
     timesheet.approvalStatus = "Pending";
     timesheet.auditedBy = null;
 
@@ -2407,13 +2441,17 @@ export const respondToRejection = async (req, res) => {
     timesheet.resubmissionCount =
       Number(timesheet.resubmissionCount || 0) + 1;
 
+    // =========================================
+    // SAVE
+    // =========================================
+
     await timesheet.save();
 
     return res.status(200).json({
       success: true,
       message:
         response === "Accepted"
-          ? "Changes accepted and timesheet resubmitted successfully."
+          ? "All four fields updated and timesheet resubmitted successfully."
           : "Explanation submitted and timesheet resubmitted successfully.",
       timesheet,
     });
@@ -2427,6 +2465,7 @@ export const respondToRejection = async (req, res) => {
     });
   }
 };
+
 
 export const syncCompletedDrafts = async (req, res) => {
   try {

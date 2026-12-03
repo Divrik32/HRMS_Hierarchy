@@ -411,6 +411,7 @@ const updateInlineRow = (rowId, key, value) => {
           ...blankInline,
           [key]: value,
         },
+        date: new Date().toISOString(),
         dateTime: new Date().toLocaleString("en-IN", {
           timeZone: IST,
         }),
@@ -509,6 +510,7 @@ const updateInlineEstimatedTime = (rowId, key, value, row) => {
         globalThis.crypto?.randomUUID?.() ||
         `inline-${Date.now()}-${Math.random()}`,
       form: updatedForm,
+      date: new Date().toISOString(),
       dateTime: new Date().toLocaleString("en-IN", {
         timeZone: IST,
       }),
@@ -550,6 +552,7 @@ const updateInlineIdleTime = (rowId, key, value, row) => {
         globalThis.crypto?.randomUUID?.() ||
         `inline-${Date.now()}-${Math.random()}`,
       form: updatedForm,
+      date: new Date().toISOString(),
       dateTime: new Date().toLocaleString("en-IN", {
         timeZone: IST,
       }),
@@ -1218,14 +1221,18 @@ const saveEdit = async (item) => {
   /* ---------- Rejected Timesheet Actions ---------- */
 
 const startRejectedUpdate = (item) => {
-  const estimatedMinutes = Number(item.estimatedTime || 0);
   setRejectedDrafts((prev) => ({
     ...prev,
     [item._id]: {
-      estimatedTime: String(item.estimatedTime ?? ""),
-      estimatedHours: String(Math.floor(estimatedMinutes / 60)),
-      estimatedMinutes: String(estimatedMinutes % 60),
+      taskType: item.taskType || "Project",
+      task: item.task || "Development",
       description: item.description || "",
+      estimatedHours: String(
+        Math.floor((Number(item.estimatedTime) || 0) / 60)
+      ),
+      estimatedMinutes: String(
+        (Number(item.estimatedTime) || 0) % 60
+      ),
     },
   }));
 
@@ -1233,48 +1240,75 @@ const startRejectedUpdate = (item) => {
 };
 
 const handleRejectedAccept = async (item) => {
-  const draft = rejectedDrafts[item._id];
+const totalMinutes = Number(item.estimatedTime || 0);
 
-  if (!draft || rejectedEditingId !== item._id) {
-    toast.error("Please click Update and change a field first.");
+const draft = rejectedDrafts[item._id] || {
+  taskType: item.taskType || "Project",
+  task: item.task || "Development",
+  description: item.description || "",
+  estimatedHours: String(Math.floor(totalMinutes / 60)),
+  estimatedMinutes: String(totalMinutes % 60),
+};
+
+  // Task Type validation
+  if (!["Project", "Learning", "Training"].includes(draft.taskType)) {
+    toast.error("Please select a valid Task Type.");
     return;
   }
 
-if (
-  draft.estimatedHours === "" ||
-  draft.estimatedMinutes === "" ||
-  !Number.isInteger(Number(draft.estimatedHours)) ||
-  Number(draft.estimatedHours) < 0 ||
-  Number(draft.estimatedHours) > 12 ||
-  !Number.isInteger(Number(draft.estimatedMinutes)) ||
-  Number(draft.estimatedMinutes) < 0 ||
-  Number(draft.estimatedMinutes) > 59
-) {
-  toast.error("Please select valid Estimated Time.");
-  return;
-}
+  // Task / Module validation
+  if (
+    ![
+      "Testing",
+      "Development",
+      "Learning",
+      "Graphics",
+      "Management",
+      "Meeting",
+    ].includes(draft.task)
+  ) {
+    toast.error("Please select a valid Task / Module.");
+    return;
+  }
 
-  const newEstimatedTime =
+  // Description validation
+  if (!draft.description?.trim()) {
+    toast.error("Please enter Description.");
+    return;
+  }
+
+  // Estimated Time validation
+  if (
+    draft.estimatedHours === "" ||
+    draft.estimatedMinutes === "" ||
+    !Number.isInteger(Number(draft.estimatedHours)) ||
+    Number(draft.estimatedHours) < 0 ||
+    Number(draft.estimatedHours) > 12 ||
+    !Number.isInteger(Number(draft.estimatedMinutes)) ||
+    Number(draft.estimatedMinutes) < 0 ||
+    Number(draft.estimatedMinutes) > 59
+  ) {
+    toast.error("Please select valid Estimated Time.");
+    return;
+  }
+
+  const estimatedTime =
     Number(draft.estimatedHours) * 60 +
     Number(draft.estimatedMinutes);
 
-  const changes = [];
-
-  if (newEstimatedTime !== Number(item.estimatedTime ?? 0)) {
-    changes.push({
-      field: "estimatedTime",
-      value: newEstimatedTime,
-    });
+  if (estimatedTime <= 0) {
+    toast.error("Estimated time must be greater than zero.");
+    return;
   }
 
-  if (draft.description.trim() !== (item.description || "")) {
-    changes.push({
-      field: "description",
-      value: draft.description.trim(),
-    });
-  }
+  // Check whether at least one field changed
+  const hasChanges =
+    draft.taskType !== (item.taskType || "Project") ||
+    draft.task !== (item.task || "Development") ||
+    draft.description.trim() !== (item.description || "") ||
+    estimatedTime !== Number(item.estimatedTime || 0);
 
-  if (changes.length === 0) {
+  if (!hasChanges) {
     toast.error("Please change at least one field before accepting.");
     return;
   }
@@ -1282,43 +1316,21 @@ if (
   setRejectionSubmittingId(item._id);
 
   try {
-    // Description update
-    const descriptionChange = changes.find(
-      (change) => change.field === "description"
+    // Send all four fields together
+    await api.patch(
+      `/timesheets/${item._id}/respond-to-rejection`,
+      {
+        response: "Accepted",
+        taskType: draft.taskType,
+        task: draft.task,
+        description: draft.description.trim(),
+        estimatedTime,
+      }
     );
 
-    if (descriptionChange) {
-      await api.patch(`/timesheets/${item._id}/edit`, descriptionChange);
-    }
-
-    // Numeric field updates
-    const numericChanges = changes.filter(
-      (change) => change.field !== "description"
+    toast.success(
+      "Timesheet updated and resubmitted successfully."
     );
-
-    for (const change of numericChanges.slice(0, -1)) {
-      await api.patch(`/timesheets/${item._id}/edit`, change);
-    }
-
-    if (numericChanges.length > 0) {
-      const finalChange = numericChanges[numericChanges.length - 1];
-
-      await api.patch(
-        `/timesheets/${item._id}/respond-to-rejection`,
-        {
-          response: "Accepted",
-          field: finalChange.field,
-          value: finalChange.value,
-        }
-      );
-    } else {
-      await api.patch(
-        `/timesheets/${item._id}/respond-to-rejection`,
-        { response: "Accepted" }
-      );
-    }
-
-    toast.success("Timesheet updated and resubmitted successfully.");
 
     setRejectedEditingId("");
 
@@ -1488,18 +1500,22 @@ const allTimesheetRecords = useMemo(() => {
     .sort((a, b) => new Date(a.date) - new Date(b.date));
 }, [timesheets, recordsDateFrom, recordsDateTo]);
 
-const exportAllTimesheetsToExcel = () => {
-  if (!allTimesheetRecords.length) {
+const exportAllTimesheetsToExcel = (
+  records = allTimesheetRecords,
+  fromDate = recordsDateFrom,
+  toDate = recordsDateTo
+) => {
+  if (!records.length) {
     toast.warning("No timesheet records available to export.");
     return;
   }
 
-  const exportData = allTimesheetRecords.map((item) => {
+  const exportData = records.map((item) => {
     const project = getProjectName(
-  item.projectId,
-  projects,
-  item.projectName
-);
+      item.projectId,
+      projects,
+      item.projectName
+    );
 
     return {
       Date: formatDateTime(item.date),
@@ -1517,72 +1533,70 @@ const exportAllTimesheetsToExcel = () => {
     };
   });
 
-  
-const worksheet = XLSX.utils.json_to_sheet(exportData);
+  const worksheet = XLSX.utils.json_to_sheet(exportData);
 
-// Header styling
-const headerRange = XLSX.utils.decode_range(worksheet["!ref"]);
+  const headerRange = XLSX.utils.decode_range(worksheet["!ref"]);
 
-for (let col = headerRange.s.c; col <= headerRange.e.c; col++) {
-  const cellAddress = XLSX.utils.encode_cell({
-    r: 0,
-    c: col,
-  });
-
-  if (worksheet[cellAddress]) {
-    worksheet[cellAddress].s = {
-      font: {
-        bold: true,
-        color: { rgb: "FFFFFF" },
-      },
-      fill: {
-        patternType: "solid",
-        fgColor: { rgb: "14506F" },
-      },
-      alignment: {
-        horizontal: "center",
-        vertical: "center",
-      },
-    };
-  }
-}
-
-// Approval status based row colors
-allTimesheetRecords.forEach((item, index) => {
-  const status = item.approvalStatus || "Pending";
-
-  let backgroundColor = "FEF3C7"; // Pending - Yellow
-
-  if (status === "Approved") {
-    backgroundColor = "DCFCE7"; // Green
-  } else if (status === "Rejected") {
-    backgroundColor = "FEE2E2"; // Red
-  }
-
-  const excelRow = index + 1;
-
-  for (let col = 0; col <= headerRange.e.c; col++) {
+  // Header styling
+  for (let col = headerRange.s.c; col <= headerRange.e.c; col++) {
     const cellAddress = XLSX.utils.encode_cell({
-      r: excelRow,
+      r: 0,
       c: col,
     });
 
     if (worksheet[cellAddress]) {
       worksheet[cellAddress].s = {
+        font: {
+          bold: true,
+          color: { rgb: "FFFFFF" },
+        },
         fill: {
           patternType: "solid",
-          fgColor: {
-            rgb: backgroundColor,
-          },
+          fgColor: { rgb: "14506F" },
         },
         alignment: {
+          horizontal: "center",
           vertical: "center",
         },
       };
     }
   }
-});
 
+  // Approval status based row colors
+  records.forEach((item, index) => {
+    const status = item.approvalStatus || "Pending";
+
+    let backgroundColor = "FEF3C7";
+
+    if (status === "Approved") {
+      backgroundColor = "DCFCE7";
+    } else if (status === "Rejected") {
+      backgroundColor = "FEE2E2";
+    }
+
+    const excelRow = index + 1;
+
+    for (let col = 0; col <= headerRange.e.c; col++) {
+      const cellAddress = XLSX.utils.encode_cell({
+        r: excelRow,
+        c: col,
+      });
+
+      if (worksheet[cellAddress]) {
+        worksheet[cellAddress].s = {
+          fill: {
+            patternType: "solid",
+            fgColor: {
+              rgb: backgroundColor,
+            },
+          },
+          alignment: {
+            vertical: "center",
+          },
+        };
+      }
+    }
+  });
 
   worksheet["!cols"] = [
     { wch: 22 },
@@ -1597,7 +1611,6 @@ allTimesheetRecords.forEach((item, index) => {
     { wch: 15 },
     { wch: 15 },
     { wch: 18 },
-    { wch: 18 },
   ];
 
   const workbook = XLSX.utils.book_new();
@@ -1605,12 +1618,12 @@ allTimesheetRecords.forEach((item, index) => {
   XLSX.utils.book_append_sheet(
     workbook,
     worksheet,
-    "Show Records"
+    "My Timesheets"
   );
 
   const fileName =
-    recordsDateFrom || recordsDateTo
-      ? `My_Timesheets_${recordsDateFrom || "All"}_to_${recordsDateTo || "All"}.xlsx`
+    fromDate || toDate
+      ? `My_Timesheets_${fromDate || "All"}_to_${toDate || "All"}.xlsx`
       : "My_All_Timesheets.xlsx";
 
   XLSX.writeFile(workbook, fileName);
@@ -1634,6 +1647,75 @@ const combinedVisibleTimesheets = useMemo(() => {
     (a, b) => new Date(a.date) - new Date(b.date)
   );
 }, [visibleTimesheets, timesheetDrafts]);
+
+const mainExportRecords = useMemo(() => {
+  const isWithinDateRange = (date) => {
+    if (!date) return false;
+
+    const parsedDate = new Date(date);
+
+    if (Number.isNaN(parsedDate.getTime())) return false;
+
+    const recordDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: IST,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(parsedDate);
+
+    if (dateFrom && recordDate < dateFrom) return false;
+    if (dateTo && recordDate > dateTo) return false;
+
+    return true;
+  };
+
+  // MongoDB records + Redux saved drafts
+  const savedRecords = [
+    ...filteredTimesheets,
+    ...timesheetDrafts,
+  ].filter((item) => isWithinDateRange(item.date));
+
+  // Unsaved inline rows
+  const unsavedInlineRecords = inlineRows
+    .filter((row) => {
+      const form = row.form || {};
+
+      // Blank rows export হবে না
+      const hasData =
+        form.taskType ||
+        form.projectId ||
+        form.task ||
+        form.description?.trim();
+
+      return hasData && isWithinDateRange(row.date);
+    })
+    .map((row) => ({
+      ...row,
+      ...row.form,
+
+      date: row.date,
+
+      projectName:
+        row.form?.projectName ||
+        getProjectName(row.form?.projectId, projects),
+
+      taskStatus: row.taskStatus || "Not Started",
+      approvalStatus: row.approvalStatus || "Pending",
+    }));
+
+  return [
+    ...savedRecords,
+    ...unsavedInlineRecords,
+  ].sort((a, b) => new Date(a.date) - new Date(b.date));
+}, [
+  filteredTimesheets,
+  timesheetDrafts,
+  inlineRows,
+  dateFrom,
+  dateTo,
+  projects,
+]);
+
   const stats = useMemo(
     () => ({
       total: timesheets.length,
@@ -1724,37 +1806,53 @@ const combinedVisibleTimesheets = useMemo(() => {
             </div>
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-6">
-<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-2">
+
+<div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-3">
   <div className="flex flex-col gap-1.5">
     <label className="text-xs font-semibold uppercase tracking-wide text-slate-600">
       From Date
     </label>
-    <div className="relative">
-      <input
-        type="date"
-        value={dateFrom}
-        max={dateTo || undefined}
-        onChange={(e) => setDateFrom(e.target.value)}
-        className={`${inputCls} w-full sm:w-48`}
-      />
-    </div>
+    <input
+      type="date"
+      value={dateFrom}
+      max={dateTo || undefined}
+      onChange={(e) => setDateFrom(e.target.value)}
+      className={`${inputCls} w-full sm:w-48`}
+    />
   </div>
 
   <div className="flex flex-col gap-1.5">
     <label className="text-xs font-semibold uppercase tracking-wide text-slate-600">
       To Date
     </label>
-    <div className="relative">
-      <input
-        type="date"
-        value={dateTo}
-        min={dateFrom || undefined}
-        onChange={(e) => setDateTo(e.target.value)}
-        className={`${inputCls} w-full sm:w-48`}
-      />
-    </div>
+    <input
+      type="date"
+      value={dateTo}
+      min={dateFrom || undefined}
+      onChange={(e) => setDateTo(e.target.value)}
+      className={`${inputCls} w-full sm:w-48`}
+    />
   </div>
+
+
+<button
+  type="button"
+  onClick={() =>
+    exportAllTimesheetsToExcel(
+      mainExportRecords,
+      dateFrom,
+      dateTo
+    )
+  }
+  disabled={!mainExportRecords.length}
+  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+>
+  <FileSpreadsheet size={18} />
+  Export Excel
+</button>
+
 </div>
+
             </div>
           </div>
 
@@ -2283,9 +2381,30 @@ const combinedVisibleTimesheets = useMemo(() => {
                 </td>
 
                 {/* Task Type */}
-                <td className="whitespace-nowrap px-4 py-4">
-                  {item.taskType || "—"}
-                </td>
+<td className="whitespace-nowrap px-4 py-4">
+  {isEditingRejected ? (
+    <select
+      value={draft.taskType}
+      disabled={isSubmitting}
+      onChange={(e) =>
+        setRejectedDrafts((prev) => ({
+          ...prev,
+          [item._id]: {
+            ...draft,
+            taskType: e.target.value,
+          },
+        }))
+      }
+      className={`${inputCls} w-full min-w-[150px]`}
+    >
+      <option value="Project">Project</option>
+      <option value="Learning">Learning</option>
+      <option value="Training">Training</option>
+    </select>
+  ) : (
+    item.taskType || "—"
+  )}
+</td>
 
                 {/* Project */}
                 <td className="whitespace-nowrap px-4 py-4">
@@ -2293,9 +2412,39 @@ const combinedVisibleTimesheets = useMemo(() => {
                 </td>
 
                 {/* Task */}
-                <td className="whitespace-nowrap px-4 py-4 font-semibold text-[#0b2f45]">
-                  {item.task || "—"}
-                </td>
+<td className="whitespace-nowrap px-4 py-4 font-semibold text-[#0b2f45]">
+  {isEditingRejected ? (
+    <select
+      value={draft.task}
+      disabled={isSubmitting}
+      onChange={(e) =>
+        setRejectedDrafts((prev) => ({
+          ...prev,
+          [item._id]: {
+            ...draft,
+            task: e.target.value,
+          },
+        }))
+      }
+      className={`${inputCls} w-full min-w-[180px]`}
+    >
+      {[
+        "Testing",
+        "Development",
+        "Learning",
+        "Graphics",
+        "Management",
+        "Meeting",
+      ].map((task) => (
+        <option key={task} value={task}>
+          {task}
+        </option>
+      ))}
+    </select>
+  ) : (
+    item.task || "—"
+  )}
+</td>
 
                 {/* Description */}
                 <td className="min-w-[300px] whitespace-normal px-4 py-4">
@@ -2469,7 +2618,7 @@ const combinedVisibleTimesheets = useMemo(() => {
 
                   {isEditingRejected && (
                     <p className="mt-2 max-w-[190px] whitespace-normal text-xs text-slate-500">
-                      Update Estimated Time or Description, then click Accept.
+                      Update Task Type, Task, Description or Estimated Time, then click Accept.
                     </p>
                   )}
                 </td>
@@ -2600,7 +2749,13 @@ const combinedVisibleTimesheets = useMemo(() => {
 
     <button
       type="button"
-      onClick={exportAllTimesheetsToExcel}
+      onClick={() =>
+  exportAllTimesheetsToExcel(
+    allTimesheetRecords,
+    recordsDateFrom,
+    recordsDateTo
+  )
+}
       disabled={!allTimesheetRecords.length}
       className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
     >

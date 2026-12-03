@@ -4,6 +4,9 @@ import { Pencil, Save, X, Building2, LoaderCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import api from "../../api/axios";
 import ImageCropper from "../../components/common/ImageCropper";
+import PhoneInput from "react-phone-number-input";
+import "react-phone-number-input/style.css";
+import { isValidPhoneNumber } from "libphonenumber-js";
 
 const initialForm = {
   companyName: "",
@@ -111,12 +114,10 @@ const CompanyProfile = () => {
     return false;
   }
 
-  if (!/^[6-9]\d{9}$/.test(form.phone.trim())) {
-    toast.error(
-      "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9."
-    );
-    return false;
-  }
+if (!form.phone || !isValidPhoneNumber(form.phone)) {
+  toast.error("Please enter a valid international phone number.");
+  return false;
+}
 
   const gst = form.gstNumber.trim().toUpperCase();
 
@@ -170,15 +171,37 @@ const CompanyProfile = () => {
 
   return true;
 };
+const handleCountryChange = (country) => {
+  if (!country) return;
+
+  const callingCode = getCountryCallingCode(country);
+
+  let nationalNumber = "";
+
+  if (form.phone) {
+    try {
+      const parsed = parsePhoneNumber(form.phone);
+
+      if (parsed) {
+        nationalNumber = parsed.nationalNumber;
+      }
+    } catch {
+      nationalNumber = "";
+    }
+  }
+
+  setForm((prev) => ({
+    ...prev,
+    phone: nationalNumber
+      ? `+${callingCode}${nationalNumber}`
+      : "",
+  }));
+};
 
 const handleChange = (event) => {
   const { name, value } = event.target;
 
   let nextValue = value;
-
-  if (name === "phone") {
-    nextValue = value.replace(/\D/g, "").slice(0, 10);
-  }
 
   if (name === "gstNumber") {
     nextValue = value.toUpperCase().slice(0, 15);
@@ -321,12 +344,6 @@ const fields = [
     required: true,
   },
   {
-    name: "phone",
-    label: "Phone Number",
-    required: true,
-    maxLength: 10,
-  },
-  {
     name: "gstNumber",
     label: "GSTIN",
     maxLength: 15,
@@ -445,7 +462,68 @@ const fields = [
 />
             </label>
           ))}
+<div>
+  <label className="block text-sm font-medium mb-2">
+    Phone Number *
+  </label>
 
+  <PhoneInput
+    international
+    defaultCountry="IN"
+    value={form.phone}
+    onChange={(value) =>
+      setForm((prev) => ({
+        ...prev,
+        phone: value || "",
+      }))
+    }
+    disabled={!editing || saving}
+    placeholder="Enter phone number"
+    required
+    style={{
+      display: "flex",
+      alignItems: "center",
+      width: "100%",
+      border: "1px solid #cbd5e1",
+      borderRadius: "8px",
+      padding: "12px",
+      gap: "10px",
+      fontSize: "14px",
+      background: !editing || saving ? "#f1f5f9" : "white",
+    }}
+  />
+
+  <style>{`
+    .PhoneInputInput {
+      width: 100%;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 14px;
+      color: #334155;
+    }
+
+    .PhoneInputCountry {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .PhoneInputCountrySelect {
+      cursor: pointer;
+    }
+
+    .PhoneInput:focus-within {
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+    }
+
+    .PhoneInputCountrySelect:disabled {
+      cursor: not-allowed;
+    }
+  `}</style>
+</div>
           <label className="block text-sm font-medium text-slate-700 md:col-span-2">
             Company Address
             <textarea

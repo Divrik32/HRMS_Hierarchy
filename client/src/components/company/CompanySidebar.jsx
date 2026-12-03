@@ -236,11 +236,11 @@ const CompanySidebar = ({ open, company, setSidebarOpen, onLogout }) => {
           path: `${base}/attendance`,
           icon: CalendarCheck,
         },
-        {
-          label: "Mark Holidays",
-          path: `${base}/holidays`,
-          icon: CalendarDays,
-        },
+    {
+      label: "Create Holidays",
+      path: `${base}/holidays-creation`,
+      icon: CalendarDays,
+    },
       ],
     },
     {

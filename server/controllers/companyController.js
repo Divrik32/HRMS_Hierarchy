@@ -5,6 +5,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { randomInt } from "crypto";
+import { isValidPhoneNumber } from "libphonenumber-js";
 
 // Create Company
 export const createCompany = async (req, res) => {
@@ -23,7 +24,6 @@ export const createCompany = async (req, res) => {
       status,
     } = req.body;
 
-    // 1. Required field validation
     if (!companyName?.trim()) {
       return res.status(400).json({
         success: false,
@@ -72,14 +72,12 @@ export const createCompany = async (req, res) => {
       });
     }
 
-    // 2. Normalize values
     const normalizedName = companyName.trim();
     const normalizedEmail = registeredEmail.trim().toLowerCase();
     const normalizedGst = gstNumber?.trim().toUpperCase() || "";
     const normalizedPan = panNumber?.trim().toUpperCase() || "";
     const normalizedPhone = phone.trim();
 
-    // 3. Validate PAN format
     if (
       normalizedPan &&
       !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(normalizedPan)
@@ -92,7 +90,6 @@ export const createCompany = async (req, res) => {
       });
     }
 
-    // 4. Validate GSTIN format
     if (
       normalizedGst &&
       !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(
@@ -107,17 +104,15 @@ export const createCompany = async (req, res) => {
       });
     }
 
-    // 5. Validate Indian mobile number
-    if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+    // International phone validation
+    if (!isValidPhoneNumber(normalizedPhone)) {
       return res.status(400).json({
         success: false,
         field: "phone",
-        message:
-          "Invalid phone number. Enter a 10-digit Indian mobile number starting with 6, 7, 8, or 9.",
+        message: "Please enter a valid international phone number.",
       });
     }
 
-    // 6. Check duplicate fields separately
     const duplicateChecks = [
       {
         field: "companyName",
@@ -146,7 +141,10 @@ export const createCompany = async (req, res) => {
       const existing = await Company.findOne({
         [item.field]:
           item.field === "companyName"
-            ? { $regex: `^${normalizedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" }
+            ? {
+                $regex: `^${normalizedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+                $options: "i",
+              }
             : item.value,
       }).select("_id");
 
@@ -159,10 +157,8 @@ export const createCompany = async (req, res) => {
       }
     }
 
-    // 7. Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // 8. Create company
     const company = await Company.create({
       companyName: normalizedName,
       companyType,
@@ -193,7 +189,6 @@ export const createCompany = async (req, res) => {
   } catch (error) {
     console.error("Create Company Error:", error);
 
-    // Duplicate database index error
     if (error.code === 11000) {
       const duplicateField = Object.keys(
         error.keyPattern || error.keyValue || {}
@@ -217,7 +212,6 @@ export const createCompany = async (req, res) => {
       });
     }
 
-    // Mongoose schema validation error
     if (error.name === "ValidationError") {
       const firstError = Object.values(error.errors)[0];
 
@@ -234,7 +228,6 @@ export const createCompany = async (req, res) => {
     });
   }
 };
-
 
 /* Company Login */
 export const loginCompany = async (req, res) => {
@@ -378,10 +371,14 @@ export const updateCompanyProfile = async (req, res) => {
       phone !== undefined ? phone.trim() : company.phone;
 
     const normalizedPan =
-      panNumber !== undefined ? panNumber.trim().toUpperCase() : company.panNumber;
+      panNumber !== undefined
+        ? panNumber.trim().toUpperCase()
+        : company.panNumber;
 
     const normalizedGst =
-      gstNumber !== undefined ? gstNumber.trim().toUpperCase() : company.gstNumber;
+      gstNumber !== undefined
+        ? gstNumber.trim().toUpperCase()
+        : company.gstNumber;
 
     if (!normalizedName) {
       return res.status(400).json({
@@ -399,11 +396,12 @@ export const updateCompanyProfile = async (req, res) => {
       });
     }
 
-    if (!/^[6-9]\d{9}$/.test(normalizedPhone || "")) {
+    // International phone validation
+    if (!normalizedPhone || !isValidPhoneNumber(normalizedPhone)) {
       return res.status(400).json({
         success: false,
         field: "phone",
-        message: "Enter a valid 10-digit Indian mobile number.",
+        message: "Please enter a valid international phone number.",
       });
     }
 
@@ -543,8 +541,8 @@ export const getCompanyById = async (req, res) => {
   }
 };
 
-
 // Update Company
+
 export const updateCompany = async (req, res) => {
   try {
     const { companyId } = req.params;
@@ -593,7 +591,17 @@ export const updateCompany = async (req, res) => {
     }
 
     if (phone !== undefined) {
-      company.phone = phone;
+      const normalizedPhone = phone.trim();
+
+      if (!isValidPhoneNumber(normalizedPhone)) {
+        return res.status(400).json({
+          success: false,
+          field: "phone",
+          message: "Please enter a valid international phone number.",
+        });
+      }
+
+      company.phone = normalizedPhone;
     }
 
     if (website !== undefined) {
@@ -633,7 +641,6 @@ export const updateCompany = async (req, res) => {
     });
   }
 };
-
 
 // Change Company Status
 export const updateCompanyStatus = async (req, res) => {
