@@ -96,6 +96,37 @@ const leaveRequestSchema = new mongoose.Schema(
     },
 
     // =================================================
+// ATTACHMENT DOCUMENTS (OPTIONAL)
+// =================================================
+
+documents: [
+  {
+    fileName: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    fileUrl: {
+      type: String,
+      trim: true,
+      required: true,
+    },
+
+    fileType: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    uploadedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+],
+
+    // =================================================
     // STATUS
     // =================================================
 
@@ -178,11 +209,37 @@ const leaveRequestSchema = new mongoose.Schema(
       default: null,
     },
 
-    rejectionReason: {
+// =================================================
+// REJECTION HISTORY
+// Multiple rejection and resubmission cycles
+// =================================================
+
+rejectionHistory: [
+  {
+    reason: {
       type: String,
+      required: true,
       trim: true,
-      default: "",
     },
+
+    rejectedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Employee",
+      default: null,
+    },
+
+    rejectedBySuperAdmin: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "SuperAdmin",
+      default: null,
+    },
+
+    rejectedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+],
 
     // =================================================
     // ACTION HISTORY
@@ -197,6 +254,7 @@ const leaveRequestSchema = new mongoose.Schema(
             "Approved",
             "Rejected",
             "Withdrawn",
+            "Resubmitted",
           ],
           required: true,
         },

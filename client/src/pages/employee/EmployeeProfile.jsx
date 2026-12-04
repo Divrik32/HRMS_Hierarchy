@@ -28,7 +28,16 @@ const EmployeeProfile = () => {
 
   const [employee, setEmployee] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+const [savingProfileDetails, setSavingProfileDetails] = useState(false);
 
+const [profileForm, setProfileForm] = useState({
+  name: "",
+  email: "",
+  phone: "",
+  gender: "Other",
+  presentAddress: "",
+});
   const [cropFile, setCropFile] = useState(null);
   const [profilePic, setProfilePic] = useState(null);
   const [removeProfilePic, setRemoveProfilePic] = useState(false);
@@ -37,7 +46,7 @@ const EmployeeProfile = () => {
   const [documents, setDocuments] = useState([]);
   const [documentName, setDocumentName] = useState("");
   const [documentFiles, setDocumentFiles] = useState([]);
-
+  const [documentPreviewUrls, setDocumentPreviewUrls] = useState([]);
   const [uploadingDocuments, setUploadingDocuments] = useState(false);
   const [savingProfilePic, setSavingProfilePic] = useState(false);
   const [deletingDocumentId, setDeletingDocumentId] = useState(null);
@@ -72,7 +81,15 @@ const EmployeeProfile = () => {
         if (cancelled) return;
 
         setEmployee(data);
-        setDocuments(data.documents || []);
+setDocuments(data.documents || []);
+
+setProfileForm({
+  name: data.name ?? "",
+  email: data.email ?? "",
+  phone: data.phone ?? "",
+  gender: data.gender ?? "Other",
+  presentAddress: data.presentAddress ?? "",
+});
       } catch (err) {
         if (!cancelled) {
           toast.error(
@@ -100,6 +117,17 @@ const EmployeeProfile = () => {
       }
     };
   }, [preview]);
+  useEffect(() => {
+  const urls = documentFiles.map((file) =>
+    URL.createObjectURL(file)
+  );
+
+  setDocumentPreviewUrls(urls);
+
+  return () => {
+    urls.forEach((url) => URL.revokeObjectURL(url));
+  };
+}, [documentFiles]);
 
   const serverUrl = api.defaults.baseURL?.replace(/\/api\/?$/, "");
 
@@ -110,6 +138,126 @@ const EmployeeProfile = () => {
         ? employee.profilePic
         : `${serverUrl}/uploads/${employee.profilePic}`
       : "";
+
+      // --------------------------------------------------
+// PROFILE DETAILS EDIT / SAVE / DISCARD
+// --------------------------------------------------
+
+const handleProfileFieldChange = (field, value) => {
+  setProfileForm((previous) => ({
+    ...previous,
+    [field]: value,
+  }));
+};
+
+const handleEditProfileDetails = () => {
+  setProfileForm({
+    name: employee.name ?? "",
+    email: employee.email ?? "",
+    phone: employee.phone ?? "",
+    gender: employee.gender ?? "Other",
+    presentAddress: employee.presentAddress ?? "",
+  });
+
+  setIsEditingProfile(true);
+};
+
+const handleDiscardProfileDetails = () => {
+  setProfileForm({
+    name: employee.name ?? "",
+    email: employee.email ?? "",
+    phone: employee.phone ?? "",
+    gender: employee.gender ?? "Other",
+    presentAddress: employee.presentAddress ?? "",
+  });
+
+  setIsEditingProfile(false);
+};
+
+const handleSaveProfileDetails = async () => {
+  if (savingProfileDetails) return;
+
+  const fields = [
+    "name",
+    "email",
+    "phone",
+    "gender",
+    "presentAddress",
+  ];
+
+  const changedFields = {};
+
+  for (const field of fields) {
+    const oldValue = String(employee[field] ?? "").trim();
+
+    const newValue = String(profileForm[field] ?? "").trim();
+
+    if (field === "email") {
+      if (newValue.toLowerCase() !== oldValue.toLowerCase()) {
+        changedFields[field] = newValue.toLowerCase();
+      }
+    } else if (newValue !== oldValue) {
+      changedFields[field] = newValue;
+    }
+  }
+
+  if (Object.keys(changedFields).length === 0) {
+    toast.info("No profile details changes found.");
+    setIsEditingProfile(false);
+    return;
+  }
+
+  if (
+    !profileForm.name.trim() ||
+    !profileForm.email.trim() ||
+    !profileForm.phone.trim() ||
+    !profileForm.presentAddress.trim()
+  ) {
+    toast.error("Please fill all required profile fields.");
+    return;
+  }
+
+  if (!["Male", "Female", "Other"].includes(profileForm.gender)) {
+    toast.error("Please select a valid gender.");
+    return;
+  }
+
+  setSavingProfileDetails(true);
+
+  const toastId = toast.loading(
+    "Submitting profile details request..."
+  );
+
+  try {
+    const response = await api.put(
+      "/employees/profile/me",
+      changedFields,
+      { withCredentials: true }
+    );
+
+    setIsEditingProfile(false);
+
+    toast.update(toastId, {
+      render:
+        response.data.message ||
+        "Profile details change request submitted for HR approval.",
+      type: "success",
+      isLoading: false,
+      autoClose: 4000,
+    });
+  } catch (err) {
+    toast.update(toastId, {
+      render:
+        err.response?.data?.message ||
+        "Failed to submit profile details request.",
+      type: "error",
+      isLoading: false,
+      autoClose: 4000,
+    });
+  } finally {
+    setSavingProfileDetails(false);
+  }
+};
 
   // --------------------------------------------------
   // PROFILE PICTURE
@@ -555,49 +703,83 @@ const EmployeeProfile = () => {
             />
           </div>
 
-          <div>
-            <label className="text-sm font-medium text-slate-700">
-              Email
-            </label>
-            <input
-              value={employee.email ?? ""}
-              disabled
-              className={`${fieldClass} bg-slate-50`}
-            />
-          </div>
+<div>
+  <label className="text-sm font-medium text-slate-700">
+    Email
+  </label>
 
-          <div>
-            <label className="text-sm font-medium text-slate-700">
-              Full name
-            </label>
-            <input
-              value={employee.name ?? ""}
-              disabled
-              className={`${fieldClass} bg-slate-50`}
-            />
-          </div>
+  <input
+    type="email"
+    value={isEditingProfile ? profileForm.email : employee.email ?? ""}
+    onChange={(event) =>
+      handleProfileFieldChange("email", event.target.value)
+    }
+    disabled={!isEditingProfile}
+    className={`${fieldClass} ${
+      !isEditingProfile ? "bg-slate-50" : ""
+    }`}
+  />
+</div>
 
-          <div>
-            <label className="text-sm font-medium text-slate-700">
-              Phone
-            </label>
-            <input
-              value={employee.phone ?? ""}
-              disabled
-              className={`${fieldClass} bg-slate-50`}
-            />
-          </div>
+<div>
+  <label className="text-sm font-medium text-slate-700">
+    Full name
+  </label>
 
-          <div>
-            <label className="text-sm font-medium text-slate-700">
-              Gender
-            </label>
-            <input
-              value={employee.gender ?? "Other"}
-              disabled
-              className={`${fieldClass} bg-slate-50`}
-            />
-          </div>
+  <input
+    type="text"
+    value={isEditingProfile ? profileForm.name : employee.name ?? ""}
+    onChange={(event) =>
+      handleProfileFieldChange("name", event.target.value)
+    }
+    disabled={!isEditingProfile}
+    className={`${fieldClass} ${
+      !isEditingProfile ? "bg-slate-50" : ""
+    }`}
+  />
+</div>
+<div>
+  <label className="text-sm font-medium text-slate-700">
+    Phone
+  </label>
+
+  <input
+    type="tel"
+    value={isEditingProfile ? profileForm.phone : employee.phone ?? ""}
+    onChange={(event) =>
+      handleProfileFieldChange("phone", event.target.value)
+    }
+    disabled={!isEditingProfile}
+    className={`${fieldClass} ${
+      !isEditingProfile ? "bg-slate-50" : ""
+    }`}
+  />
+</div>
+<div>
+  <label className="text-sm font-medium text-slate-700">
+    Gender
+  </label>
+
+  {isEditingProfile ? (
+    <select
+      value={profileForm.gender}
+      onChange={(event) =>
+        handleProfileFieldChange("gender", event.target.value)
+      }
+      className={fieldClass}
+    >
+      <option value="Male">Male</option>
+      <option value="Female">Female</option>
+      <option value="Other">Other</option>
+    </select>
+  ) : (
+    <input
+      value={employee.gender ?? "Other"}
+      disabled
+      className={`${fieldClass} bg-slate-50`}
+    />
+  )}
+</div>
 
           <div>
             <label className="text-sm font-medium text-slate-700">
@@ -631,19 +813,65 @@ const EmployeeProfile = () => {
               className={`${fieldClass} bg-slate-50`}
             />
           </div>
+<div className="md:col-span-2">
+  <label className="text-sm font-medium text-slate-700">
+    Present address
+  </label>
 
-          <div className="md:col-span-2">
-            <label className="text-sm font-medium text-slate-700">
-              Present address
-            </label>
-            <textarea
-              value={employee.presentAddress ?? ""}
-              rows={3}
-              disabled
-              className={`${fieldClass} bg-slate-50`}
-            />
-          </div>
+  <textarea
+    value={
+      isEditingProfile
+        ? profileForm.presentAddress
+        : employee.presentAddress ?? ""
+    }
+    rows={3}
+    onChange={(event) =>
+      handleProfileFieldChange(
+        "presentAddress",
+        event.target.value
+      )
+    }
+    disabled={!isEditingProfile}
+    className={`${fieldClass} ${
+      !isEditingProfile ? "bg-slate-50" : ""
+    }`}
+  />
+</div>
         </div>
+        {/* PROFILE DETAILS ACTIONS */}
+<div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5">
+  {!isEditingProfile ? (
+    <button
+      type="button"
+      onClick={handleEditProfileDetails}
+      className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+    >
+      Edit Profile Details
+    </button>
+  ) : (
+    <>
+      <button
+        type="button"
+        onClick={handleDiscardProfileDetails}
+        disabled={savingProfileDetails}
+        className="rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+      >
+        Discard Changes
+      </button>
+
+      <button
+        type="button"
+        onClick={handleSaveProfileDetails}
+        disabled={savingProfileDetails}
+        className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {savingProfileDetails
+          ? "Submitting..."
+          : "Save Changes"}
+      </button>
+    </>
+  )}
+</div>
       </section>
 
       {/* EMPLOYEE DOCUMENTS */}
@@ -709,39 +937,62 @@ const EmployeeProfile = () => {
               <p className="text-sm font-semibold text-slate-700">
                 Selected Files ({documentFiles.length})
               </p>
+{documentFiles.map((file, index) => (
+  <div
+    key={`${file.name}-${index}`}
+    className="rounded-lg border border-slate-200 p-3"
+  >
+    {/* DOCUMENT PREVIEW */}
+    <div className="mb-3 overflow-hidden rounded-lg bg-slate-50">
+      {file.type.startsWith("image/") ? (
+        <img
+          src={documentPreviewUrls[index]}
+          alt={file.name}
+          className="mx-auto max-h-64 w-full object-contain"
+        />
+      ) : file.type === "application/pdf" ? (
+        <iframe
+          src={documentPreviewUrls[index]}
+          title={file.name}
+          className="h-64 w-full"
+        />
+      ) : (
+        <div className="flex h-32 items-center justify-center text-slate-500">
+          <FileText size={35} />
+        </div>
+      )}
+    </div>
 
-              {documentFiles.map((file, index) => (
-                <div
-                  key={`${file.name}-${index}`}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <FileText
-                      size={19}
-                      className="shrink-0 text-indigo-600"
-                    />
+    {/* FILE INFORMATION */}
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <FileText
+          size={19}
+          className="shrink-0 text-indigo-600"
+        />
 
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-slate-700">
-                        {file.name}
-                      </p>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-slate-700">
+            {file.name}
+          </p>
 
-                      <p className="text-xs text-slate-500">
-                        {(file.size / 1024).toFixed(1)} KB
-                      </p>
-                    </div>
-                  </div>
+          <p className="text-xs text-slate-500">
+            {(file.size / 1024).toFixed(1)} KB
+          </p>
+        </div>
+      </div>
 
-                  <button
-                    type="button"
-                    onClick={() => removeSelectedDocument(index)}
-                    className="shrink-0 text-red-500 hover:text-red-700"
-                    aria-label="Remove selected document"
-                  >
-                    <Trash2 size={17} />
-                  </button>
-                </div>
-              ))}
+      <button
+        type="button"
+        onClick={() => removeSelectedDocument(index)}
+        className="shrink-0 text-red-500 hover:text-red-700"
+        aria-label="Remove selected document"
+      >
+        <Trash2 size={17} />
+      </button>
+    </div>
+  </div>
+))}
             </div>
           )}
 

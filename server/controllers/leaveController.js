@@ -38,6 +38,7 @@ import {
 // Comp-Off is applied through the same Leave Application.
 // =====================================================
 
+
 export const createLeaveRequest = async (req, res) => {
   const session = await mongoose.startSession();
 
@@ -50,6 +51,7 @@ export const createLeaveRequest = async (req, res) => {
       isUnpaidLeave = false,
       leaveDates,
       reason,
+      documents = [],
     } = req.body;
 
     // =========================================
@@ -90,7 +92,6 @@ export const createLeaveRequest = async (req, res) => {
       );
     }
 
-    // Both missing means leave request is not allowed
     if (!leaveType && isUnpaidLeave !== true) {
       return sendError(
         res,
@@ -109,6 +110,44 @@ export const createLeaveRequest = async (req, res) => {
         400,
         "Please select at least one leave date."
       );
+    }
+
+    // =========================================
+    // OPTIONAL DOCUMENT VALIDATION
+    // =========================================
+
+    if (!Array.isArray(documents)) {
+      return sendError(
+        res,
+        400,
+        "Documents must be an array."
+      );
+    }
+
+    const normalizedDocuments = [];
+
+    for (const document of documents) {
+      if (
+        !document ||
+        typeof document !== "object" ||
+        typeof document.fileUrl !== "string" ||
+        !document.fileUrl.trim()
+      ) {
+        return sendError(
+          res,
+          400,
+          "Invalid document information."
+        );
+      }
+
+      normalizedDocuments.push({
+        fileName: String(document.fileName || "").trim(),
+        fileUrl: document.fileUrl.trim(),
+        fileType: String(document.fileType || "").trim(),
+        uploadedAt: document.uploadedAt
+          ? new Date(document.uploadedAt)
+          : new Date(),
+      });
     }
 
     // =========================================
@@ -159,7 +198,6 @@ export const createLeaveRequest = async (req, res) => {
       });
     }
 
-    // Keep dates in ascending order
     normalizedLeaveDates.sort(
       (a, b) => a.date - b.date
     );
@@ -184,7 +222,7 @@ export const createLeaveRequest = async (req, res) => {
     }
 
     // =========================================
-    // GET BALANCE FIELD ONLY IF LEAVE TYPE EXISTS
+    // GET BALANCE FIELD
     // =========================================
 
     let balanceField = null;
@@ -309,6 +347,9 @@ export const createLeaveRequest = async (req, res) => {
 
             reason: reason.trim(),
 
+            // OPTIONAL DOCUMENTS
+            documents: normalizedDocuments,
+
             status: "Pending",
 
             balanceDeducted: leaveDays > 0,
@@ -349,6 +390,7 @@ export const createLeaveRequest = async (req, res) => {
     await session.endSession();
   }
 };
+
 
 // =====================================================
 // GET MY LEAVE REQUESTS
@@ -400,7 +442,6 @@ export const getMyLeaveRequests = async (req, res) => {
     return sendError(res, 500, error.message);
   }
 };
-
 
 // =====================================================
 // GET PENDING LEAVE REQUESTS FOR CURRENT APPROVER
@@ -761,16 +802,13 @@ export const approveLeaveRequest = async (req, res) => {
 // REJECT LEAVE REQUEST
 // Refunds regular paid balance + reserved Comp-Off balance.
 // =====================================================
-
 export const rejectLeaveRequest = async (req, res) => {
   const session = await mongoose.startSession();
 
   try {
     const { leaveRequestId } = req.params;
-
     const currentUserId = getCurrentUserId(req);
     const companyId = getCompanyId(req);
-
     const rejectionReason = req.body?.rejectionReason;
 
     if (
@@ -778,19 +816,14 @@ export const rejectLeaveRequest = async (req, res) => {
       !currentUserId ||
       !companyId
     ) {
-      return sendError(
-        res,
-        400,
-        "Invalid leave request information."
-      );
+      return sendError(res, 400, "Invalid leave request information.");
     }
 
-    if (!rejectionReason?.trim()) {
-      return sendError(
-        res,
-        400,
-        "Rejection reason is required."
-      );
+    if (
+      typeof rejectionReason !== "string" ||
+      !rejectionReason.trim()
+    ) {
+      return sendError(res, 400, "Rejection reason is required.");
     }
 
     let result;
@@ -824,11 +857,7 @@ export const rejectLeaveRequest = async (req, res) => {
       if (isSuperAdmin(req)) {
         allowed = await canSuperAdminApprove(applicant);
       } else {
-        const approval = await getApproverInfo(
-          req,
-          applicant
-        );
-
+        const approval = await getApproverInfo(req, applicant);
         allowed = approval.allowed;
       }
 
@@ -845,7 +874,6 @@ export const rejectLeaveRequest = async (req, res) => {
       if (request.balanceDeducted) {
         if (!request.leaveType) {
           if (request.isUnpaidLeave === true) {
-            // Unpaid Leave has no leave balance to refund.
             request.balanceDeducted = false;
           } else {
             throw new Error(
@@ -853,9 +881,7 @@ export const rejectLeaveRequest = async (req, res) => {
             );
           }
         } else {
-          const balanceField = getBalanceField(
-            request.leaveType
-          );
+          const balanceField = getBalanceField(request.leaveType);
 
           if (!balanceField) {
             throw new Error(
@@ -891,10 +917,12 @@ export const rejectLeaveRequest = async (req, res) => {
       }
 
       // =========================================
-      // UPDATE REJECTION INFORMATION
+      // ADD REJECTION HISTORY
       // =========================================
 
       const superAdminRejection = isSuperAdmin(req);
+      const rejectedAt = new Date();
+      const trimmedReason = rejectionReason.trim();
 
       request.status = "Rejected";
 
@@ -906,8 +934,25 @@ export const rejectLeaveRequest = async (req, res) => {
         ? currentUserId
         : null;
 
-      request.rejectedAt = new Date();
-      request.rejectionReason = rejectionReason.trim();
+      request.rejectedAt = rejectedAt;
+
+      request.rejectionHistory.push({
+        reason: trimmedReason,
+
+        rejectedBy: superAdminRejection
+          ? null
+          : currentUserId,
+
+        rejectedBySuperAdmin: superAdminRejection
+          ? currentUserId
+          : null,
+
+        rejectedAt,
+      });
+
+      // =========================================
+      // ACTION HISTORY
+      // =========================================
 
       request.actionHistory.push({
         action: "Rejected",
@@ -920,14 +965,25 @@ export const rejectLeaveRequest = async (req, res) => {
           ? currentUserId
           : null,
 
-        performedAt: new Date(),
-        remarks: rejectionReason.trim(),
+        performedAt: rejectedAt,
+        remarks: trimmedReason,
       });
 
       await request.save({ session });
 
       result = request;
     });
+
+    await result.populate([
+      {
+        path: "rejectionHistory.rejectedBy",
+        select: "name empId",
+      },
+      {
+        path: "rejectionHistory.rejectedBySuperAdmin",
+        select: "name email",
+      },
+    ]);
 
     return res.status(200).json({
       success: true,
@@ -948,6 +1004,361 @@ export const rejectLeaveRequest = async (req, res) => {
   }
 };
 
+export const resubmitLeaveRequest = async (req, res) => {
+  const session = await mongoose.startSession();
+
+  try {
+    const { leaveRequestId } = req.params;
+
+    const employeeId = getCurrentUserId(req);
+    const companyId = getCompanyId(req);
+
+    const {
+      leaveType,
+      isUnpaidLeave = false,
+      leaveDates,
+      reason,
+      documents = [],
+    } = req.body;
+
+    if (
+      !mongoose.Types.ObjectId.isValid(leaveRequestId) ||
+      !employeeId ||
+      !companyId
+    ) {
+      return sendError(res, 400, "Invalid request information.");
+    }
+
+    // =========================================
+    // BASIC VALIDATION
+    // =========================================
+
+    const allowedLeaveTypes = [
+      "Casual Leave",
+      "Sick Leave",
+      "Paid Leave",
+      "Comp-Off",
+    ];
+
+    if (
+      leaveType &&
+      !allowedLeaveTypes.includes(leaveType)
+    ) {
+      return sendError(res, 400, "Invalid leave type.");
+    }
+
+    if (typeof isUnpaidLeave !== "boolean") {
+      return sendError(
+        res,
+        400,
+        "Invalid unpaid leave selection."
+      );
+    }
+
+    if (!leaveType && isUnpaidLeave !== true) {
+      return sendError(
+        res,
+        400,
+        "Please select a leave type or apply for unpaid leave."
+      );
+    }
+
+    if (!reason?.trim()) {
+      return sendError(res, 400, "Leave reason is required.");
+    }
+
+    if (!Array.isArray(leaveDates) || leaveDates.length === 0) {
+      return sendError(
+        res,
+        400,
+        "Please select at least one leave date."
+      );
+    }
+
+    // =========================================
+    // DOCUMENT VALIDATION
+    // =========================================
+
+    if (!Array.isArray(documents)) {
+      return sendError(res, 400, "Documents must be an array.");
+    }
+
+    const normalizedDocuments = [];
+
+    for (const document of documents) {
+      if (
+        !document ||
+        typeof document !== "object" ||
+        typeof document.fileUrl !== "string" ||
+        !document.fileUrl.trim()
+      ) {
+        return sendError(
+          res,
+          400,
+          "Invalid document information."
+        );
+      }
+
+      normalizedDocuments.push({
+        fileName: String(document.fileName || "").trim(),
+        fileUrl: document.fileUrl.trim(),
+        fileType: String(document.fileType || "").trim(),
+        uploadedAt: document.uploadedAt
+          ? new Date(document.uploadedAt)
+          : new Date(),
+      });
+    }
+
+    // =========================================
+    // NORMALIZE LEAVE DATES
+    // =========================================
+
+    const normalizedLeaveDates = [];
+    const selectedDates = new Set();
+
+    for (const item of leaveDates) {
+      if (!item?.date || !item?.dayType) {
+        return sendError(
+          res,
+          400,
+          "Invalid leave date selection."
+        );
+      }
+
+      if (!["Full Day", "Half Day"].includes(item.dayType)) {
+        return sendError(
+          res,
+          400,
+          "Day type must be Full Day or Half Day."
+        );
+      }
+
+      const date = normalizeDate(item.date);
+
+      if (!date) {
+        return sendError(res, 400, "Invalid leave date.");
+      }
+
+      const dateKey = date.toISOString().split("T")[0];
+
+      if (selectedDates.has(dateKey)) {
+        return sendError(
+          res,
+          400,
+          "Duplicate leave dates are not allowed."
+        );
+      }
+
+      selectedDates.add(dateKey);
+
+      normalizedLeaveDates.push({
+        date,
+        dayType: item.dayType,
+      });
+    }
+
+    normalizedLeaveDates.sort((a, b) => a.date - b.date);
+
+    const totalDays = normalizedLeaveDates.reduce(
+      (total, item) =>
+        total + (item.dayType === "Full Day" ? 1 : 0.5),
+      0
+    );
+
+    let balanceField = null;
+
+    if (leaveType) {
+      balanceField = getBalanceField(leaveType);
+
+      if (!balanceField) {
+        return sendError(
+          res,
+          400,
+          "Invalid leave balance field."
+        );
+      }
+    }
+
+    let result;
+
+    await session.withTransaction(async () => {
+      // =========================================
+      // FIND OWN REJECTED REQUEST
+      // =========================================
+
+      const request = await LeaveRequest.findOne({
+        _id: leaveRequestId,
+        employeeId,
+        companyId,
+        status: "Rejected",
+      }).session(session);
+
+      if (!request) {
+        throw new Error(
+          "Rejected leave request not found. You can resubmit only your own rejected request."
+        );
+      }
+
+      // Rejected requests should already have refunded their balance.
+      if (request.balanceDeducted) {
+        throw new Error(
+          "Previous leave balance reservation has not been refunded. Please contact HR."
+        );
+      }
+
+      // =========================================
+      // CHECK OVERLAPPING REQUESTS
+      // Exclude the current request itself.
+      // =========================================
+
+      const requestedDateValues = normalizedLeaveDates.map(
+        (item) => item.date
+      );
+
+      const overlappingRequest = await LeaveRequest.findOne({
+        _id: { $ne: request._id },
+        employeeId,
+        companyId,
+        status: {
+          $in: ["Pending", "Approved"],
+        },
+        "leaveDates.date": {
+          $in: requestedDateValues,
+        },
+      }).session(session);
+
+      if (overlappingRequest) {
+        throw new Error(
+          "You already have a pending or approved leave request for one or more selected dates."
+        );
+      }
+
+      // =========================================
+      // CALCULATE PAID AND UNPAID DAYS
+      // =========================================
+
+      let leaveDays = 0;
+      let unpaidDays = totalDays;
+
+      if (leaveType) {
+        const leaveBalance = await LeaveBalance.findOne({
+          employeeId,
+          companyId,
+        }).session(session);
+
+        const availableBalance = leaveBalance
+          ? Math.max(
+              0,
+              Number(leaveBalance[balanceField] || 0)
+            )
+          : 0;
+
+        leaveDays = Math.min(totalDays, availableBalance);
+
+        unpaidDays = Math.max(
+          0,
+          Number((totalDays - leaveDays).toFixed(2))
+        );
+
+        // =========================================
+        // DEDUCT BALANCE AGAIN ON RESUBMISSION
+        // =========================================
+
+        if (leaveDays > 0) {
+          const balanceUpdate = await LeaveBalance.updateOne(
+            {
+              employeeId,
+              companyId,
+              [balanceField]: {
+                $gte: leaveDays,
+              },
+            },
+            {
+              $inc: {
+                [balanceField]: -leaveDays,
+              },
+            },
+            { session }
+          );
+
+          if (balanceUpdate.modifiedCount === 0) {
+            throw new Error(
+              "Leave balance changed. Please refresh and try again."
+            );
+          }
+        }
+      }
+
+      // =========================================
+      // UPDATE THE SAME REQUEST
+      // =========================================
+
+      request.leaveType = leaveType || undefined;
+      request.isUnpaidLeave = isUnpaidLeave;
+
+      request.leaveDates = normalizedLeaveDates;
+
+      request.totalDays = totalDays;
+      request.leaveDays = leaveDays;
+      request.unpaidDays = unpaidDays;
+
+      request.reason = reason.trim();
+      request.documents = normalizedDocuments;
+
+      request.status = "Pending";
+      request.balanceDeducted = leaveDays > 0;
+
+      // Reset current approval/rejection information.
+      // Previous rejection details remain in rejectionHistory.
+
+      request.approvedBy = [];
+      request.approvedBySuperAdmin = null;
+      request.approvedAt = null;
+
+      request.rejectedBy = null;
+      request.rejectedBySuperAdmin = null;
+      request.rejectedAt = null;
+
+      // =========================================
+      // ACTION HISTORY
+      // =========================================
+
+      request.actionHistory.push({
+        action: "Resubmitted",
+        performedBy: employeeId,
+        performedAt: new Date(),
+        remarks: "Leave request updated and resubmitted by employee.",
+      });
+
+      await request.save({ session });
+
+      result = request;
+    });
+
+    await result.populate([
+      {
+        path: "rejectionHistory.rejectedBy",
+        select: "name empId",
+      },
+      {
+        path: "rejectionHistory.rejectedBySuperAdmin",
+        select: "name email",
+      },
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      message: "Leave request resubmitted successfully.",
+      request: result,
+    });
+  } catch (error) {
+    console.error("Resubmit Leave Request Error:", error);
+
+    return sendError(res, 400, error.message);
+  } finally {
+    await session.endSession();
+  }
+};
 
 // =====================================================
 // EMPLOYEE — WITHDRAW OWN PENDING LEAVE REQUEST

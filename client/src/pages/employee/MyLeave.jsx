@@ -431,9 +431,7 @@ const LeaveCalendar = ({
           const dateString = buildDateString(view.year, view.month, day);
           const isSelected = Boolean(selected[dateString]);
           const isHalf = selected[dateString] === HALF;
-          const isPast = dateString < today;
-          const isBlocked =
-            !isSelected && (isPast || isDateDisabled(dateString));
+          const isBlocked = !isSelected && isDateDisabled(dateString);
           const isToday = dateString === today;
           const tone = isSelected ? TONE[getTone(dateString)] : null;
 
@@ -558,15 +556,6 @@ const MyLeave = () => {
     compOffBalance: 0,
   });
   const [loadingBalance, setLoadingBalance] = useState(true);
-
-  // HR profile
-  const [isHR, setIsHR] = useState(false);
-
-  // All employee leaves (HR)
-  const [allEmployeeLeaves, setAllEmployeeLeaves] = useState([]);
-  const [allLeavesLoading, setAllLeavesLoading] = useState(false);
-  const [allLeavesLoaded, setAllLeavesLoaded] = useState(false);
-
   // Refresh
   const [refreshing, setRefreshing] = useState(false);
 
@@ -588,7 +577,9 @@ const MyLeave = () => {
   const [isUnpaidLeave, setIsUnpaidLeave] = useState(false);
   const [selectedDates, setSelectedDates] = useState({}); // { "YYYY-MM-DD": "Full Day" | "Half Day" }
   const [reason, setReason] = useState("");
-
+  const [editingLeaveId, setEditingLeaveId] = useState(null);
+const [existingDocuments, setExistingDocuments] = useState([]);
+const [selectedDocuments, setSelectedDocuments] = useState([]);
   // =====================================================
   // FETCH MY LEAVES
   // =====================================================
@@ -654,107 +645,37 @@ const MyLeave = () => {
       setLoadingBalance(false);
     }
   }, []);
+// =====================================================
+// INITIAL LOAD
+// =====================================================
 
-  // =====================================================
-  // CHECK HR ROLE
-  // =====================================================
-
-  const checkHRRole = useCallback(async () => {
-    try {
-      const { data } = await api.get("/employees/profile/me");
-
-      const roleName = data?.employee?.roleId?.roleName
-        ?.trim()
-        ?.toLowerCase();
-
-      const employeeIsHR = ["hr", "head recruiter"].includes(roleName);
-
-      setIsHR(employeeIsHR);
-
-      return employeeIsHR;
-    } catch (error) {
-      console.error("Fetch Employee Profile Error:", error);
-
-      setIsHR(false);
-
-      return false;
-    }
-  }, []);
-
-  // =====================================================
-  // FETCH ALL EMPLOYEE LEAVES (HR ONLY)
-  // =====================================================
-
-  const fetchAllEmployeeLeaves = useCallback(async (showLoader = true) => {
-    try {
-      if (showLoader) setAllLeavesLoading(true);
-
-      const { data } = await api.get("/leaves/all-employee-leaves");
-
-      if (data.success) {
-        const visibleRequests = (data.requests || []).filter(
-          (leave) => leave.status !== "Withdrawn"
-        );
-
-        setAllEmployeeLeaves(visibleRequests);
-        setAllLeavesLoaded(true);
-      } else {
-        toast.error(
-          data.message || "Failed to load employee leave records."
-        );
-      }
-    } catch (error) {
-      console.error("Fetch All Employee Leaves Error:", error);
-
-      toast.error(
-        error.response?.data?.message ||
-          "Unable to load all employee leave records."
-      );
-    } finally {
-      setAllLeavesLoading(false);
-    }
-  }, []);
-
-  // =====================================================
-  // INITIAL LOAD
-  // =====================================================
-
-  useEffect(() => {
-    const initializePage = async () => {
-      await Promise.all([fetchMyLeaves(), fetchLeaveBalance()]);
-
-      const employeeIsHR = await checkHRRole();
-
-      if (employeeIsHR) {
-        await fetchAllEmployeeLeaves();
-      }
-    };
-
-    initializePage();
-  }, [fetchMyLeaves, fetchLeaveBalance, checkHRRole, fetchAllEmployeeLeaves]);
-
-  // =====================================================
-  // REFRESH ALL
-  // =====================================================
-
-  const handleRefresh = async () => {
-    try {
-      setRefreshing(true);
-
-      await Promise.all([fetchMyLeaves(false), fetchLeaveBalance()]);
-
-      const employeeIsHR = await checkHRRole();
-
-      if (employeeIsHR) {
-        await fetchAllEmployeeLeaves(false);
-      } else {
-        setAllEmployeeLeaves([]);
-        setAllLeavesLoaded(false);
-      }
-    } finally {
-      setRefreshing(false);
-    }
+useEffect(() => {
+  const initializePage = async () => {
+    await Promise.all([
+      fetchMyLeaves(),
+      fetchLeaveBalance(),
+    ]);
   };
+
+  initializePage();
+}, [fetchMyLeaves, fetchLeaveBalance]);
+
+// =====================================================
+// REFRESH ALL
+// =====================================================
+
+const handleRefresh = async () => {
+  try {
+    setRefreshing(true);
+
+    await Promise.all([
+      fetchMyLeaves(false),
+      fetchLeaveBalance(),
+    ]);
+  } finally {
+    setRefreshing(false);
+  }
+};
 
   // =====================================================
   // COUNTS / FILTERS
@@ -777,19 +698,6 @@ const MyLeave = () => {
 
     return requests.filter((item) => item.status === activeFilter);
   }, [requests, activeFilter]);
-
-  const allEmployeeCounts = useMemo(
-    () => ({
-      total: allEmployeeLeaves.length,
-      pending: allEmployeeLeaves.filter((item) => item.status === "Pending")
-        .length,
-      approved: allEmployeeLeaves.filter((item) => item.status === "Approved")
-        .length,
-      rejected: allEmployeeLeaves.filter((item) => item.status === "Rejected")
-        .length,
-    }),
-    [allEmployeeLeaves]
-  );
 
   const filters = ["All", "Pending", "Approved", "Rejected", "Withdrawn"];
 
@@ -958,18 +866,60 @@ const MyLeave = () => {
   // APPLY LEAVE — HANDLERS
   // =====================================================
 
-  const resetApplyForm = () => {
-    setLeaveType("");
-    setIsUnpaidLeave(false);
-    setSelectedDates({});
-    setReason("");
-  };
+const resetApplyForm = () => {
+  setLeaveType("");
+  setIsUnpaidLeave(false);
+  setSelectedDates({});
+  setReason("");
+
+  setEditingLeaveId(null);
+  setExistingDocuments([]);
+  setSelectedDocuments([]);
+};
 
   const openApplyModal = () => {
     resetApplyForm();
     setShowApplyModal(true);
     fetchLeaveBalance();
   };
+  const openEditRejectedLeave = (leave) => {
+  if (!leave || leave.status !== "Rejected") return;
+
+  const allowedLeaveTypes = PAID_LEAVE_TYPES.map(
+    (item) => item.leaveType
+  );
+
+  setEditingLeaveId(leave._id);
+
+  setLeaveType(
+    allowedLeaveTypes.includes(leave.leaveType)
+      ? leave.leaveType
+      : ""
+  );
+
+  setIsUnpaidLeave(Boolean(leave.isUnpaidLeave));
+
+  const dates = {};
+
+  (leave.leaveDates || []).forEach((item) => {
+    if (item?.date) {
+      const date = String(item.date).slice(0, 10);
+      dates[date] = item.dayType || FULL;
+    }
+  });
+
+  setSelectedDates(dates);
+  setReason(leave.reason || "");
+
+  setExistingDocuments(leave.documents || []);
+  setSelectedDocuments([]);
+
+  // setSelectedLeave(null);
+  // setSelectedLeaveIsMine(false);
+
+  setShowApplyModal(true);
+  fetchLeaveBalance();
+};
 
   const closeApplyModal = () => {
     if (submitting) return;
@@ -1006,54 +956,80 @@ const MyLeave = () => {
   // The backend deducts the available balance first and treats
   // the remaining days as unpaid.
   // =====================================================
+const handleSubmitLeave = async (e) => {
+  e.preventDefault();
 
-  const handleSubmitLeave = async (e) => {
-    e.preventDefault();
+  if (!canSubmit) return;
 
-    if (!canSubmit) return;
+  const leaveDates = sortedSelectedDates.map((date) => ({
+    date,
+    dayType: selectedDates[date],
+  }));
 
-    const leaveDates = sortedSelectedDates.map((date) => ({
-      date,
-      dayType: selectedDates[date],
-    }));
+  const formData = new FormData();
 
-    const payload = {
-      isUnpaidLeave,
-      leaveDates,
-      reason: reason.trim(),
-    };
+  formData.append("isUnpaidLeave", String(isUnpaidLeave));
+  formData.append("leaveDates", JSON.stringify(leaveDates));
+  formData.append("reason", reason.trim());
 
-    if (leaveType) payload.leaveType = leaveType;
+  if (leaveType) {
+    formData.append("leaveType", leaveType);
+  }
 
-    try {
-      setSubmitting(true);
+  // Keep previously uploaded documents
+  formData.append(
+    "documents",
+    JSON.stringify(existingDocuments)
+  );
 
-      const { data } = await api.post("/leaves", payload);
+  // Add newly selected files
+  selectedDocuments.forEach((file) => {
+    formData.append("documents", file);
+  });
 
-      if (data.success) {
-        toast.success(
-          data.message || "Leave request submitted successfully."
-        );
+  try {
+    setSubmitting(true);
 
-        setShowApplyModal(false);
-        resetApplyForm();
+    const { data } = editingLeaveId
+      ? await api.patch(
+          `/leaves/${editingLeaveId}/resubmit`,
+          formData
+        )
+      : await api.post("/leaves", formData);
 
-        await Promise.all([fetchMyLeaves(false), fetchLeaveBalance()]);
-      } else {
-        toast.error(data.message || "Failed to submit leave request.");
-      }
-    } catch (error) {
-      console.error("Apply Leave Error:", error);
-
-      toast.error(
-        error.response?.data?.message || "Failed to submit leave request."
+    if (data.success) {
+      toast.success(
+        data.message ||
+          (editingLeaveId
+            ? "Leave request updated successfully."
+            : "Leave request submitted successfully.")
       );
 
-      await fetchLeaveBalance();
-    } finally {
-      setSubmitting(false);
+      setShowApplyModal(false);
+      resetApplyForm();
+
+      await Promise.all([
+        fetchMyLeaves(false),
+        fetchLeaveBalance(),
+      ]);
+    } else {
+      toast.error(
+        data.message || "Failed to submit leave request."
+      );
     }
-  };
+  } catch (error) {
+    console.error("Leave Submit Error:", error);
+
+    toast.error(
+      error.response?.data?.message ||
+        "Failed to submit leave request."
+    );
+
+    await fetchLeaveBalance();
+  } finally {
+    setSubmitting(false);
+  }
+};
 
   // =====================================================
   // WITHDRAW
@@ -1478,381 +1454,6 @@ const MyLeave = () => {
           )}
         </div>
 
-        {/* ================= ALL EMPLOYEE LEAVES (HR ONLY) ================= */}
-
-        {isHR && (
-          <section className="space-y-5">
-            <div className="flex flex-col gap-3 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
-                  <Users size={25} />
-                </div>
-
-                <div>
-                  <h2 className="text-xl font-bold text-slate-800">
-                    All Employee Leaves
-                  </h2>
-
-                  <p className="mt-1 text-sm text-slate-500">
-                    View leave applications submitted by employees in your
-                    company.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => fetchAllEmployeeLeaves()}
-                disabled={allLeavesLoading}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
-              >
-                <RefreshCw
-                  size={16}
-                  className={allLeavesLoading ? "animate-spin" : ""}
-                />
-                Refresh
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-              {[
-                {
-                  label: "Total Applications",
-                  value: allEmployeeCounts.total,
-                  icon: FileText,
-                  color: "text-indigo-600",
-                  bg: "bg-indigo-50",
-                },
-                {
-                  label: "Pending",
-                  value: allEmployeeCounts.pending,
-                  icon: Clock,
-                  color: "text-amber-600",
-                  bg: "bg-amber-50",
-                },
-                {
-                  label: "Approved",
-                  value: allEmployeeCounts.approved,
-                  icon: CheckCircle2,
-                  color: "text-green-600",
-                  bg: "bg-green-50",
-                },
-                {
-                  label: "Rejected",
-                  value: allEmployeeCounts.rejected,
-                  icon: XCircle,
-                  color: "text-red-600",
-                  bg: "bg-red-50",
-                },
-              ].map((item) => {
-                const Icon = item.icon;
-
-                return (
-                  <div
-                    key={item.label}
-                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div
-                        className={`flex h-10 w-10 items-center justify-center rounded-xl ${item.bg} ${item.color}`}
-                      >
-                        <Icon size={20} />
-                      </div>
-
-                      <p className="text-2xl font-bold text-slate-800">
-                        {item.value}
-                      </p>
-                    </div>
-
-                    <p className="mt-3 text-sm font-medium text-slate-500">
-                      {item.label}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className="flex flex-col gap-2 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-800">
-                    Employee Leave Records
-                  </h3>
-
-                  <p className="text-sm text-slate-500">
-                    Withdrawn applications are excluded from this list.
-                  </p>
-                </div>
-
-                <span className="text-sm font-medium text-slate-500">
-                  {allEmployeeLeaves.length} record(s)
-                </span>
-              </div>
-
-              {allLeavesLoading ? (
-                <div className="flex flex-col items-center justify-center py-20">
-                  <RefreshCw
-                    size={30}
-                    className="animate-spin text-indigo-600"
-                  />
-
-                  <p className="mt-3 text-sm text-slate-500">
-                    Loading employee leave records...
-                  </p>
-                </div>
-              ) : allEmployeeLeaves.length === 0 ? (
-                <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-400">
-                    <Users size={30} />
-                  </div>
-
-                  <h3 className="mt-4 text-lg font-semibold text-slate-700">
-                    No Employee Leave Records
-                  </h3>
-
-                  <p className="mt-1 max-w-sm text-sm text-slate-500">
-                    No non-withdrawn leave applications were found for your
-                    company.
-                  </p>
-
-                  {!allLeavesLoaded && (
-                    <button
-                      type="button"
-                      onClick={() => fetchAllEmployeeLeaves()}
-                      className="mt-4 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
-                    >
-                      Load Employee Leaves
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {/* DESKTOP TABLE */}
-
-                  <div className="hidden overflow-x-auto md:block">
-                    <table className="w-full min-w-[1150px] text-left">
-                      <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
-                        <tr>
-                          <th className="px-5 py-4">Employee</th>
-                          <th className="px-5 py-4">Department</th>
-                          <th className="px-5 py-4">Leave Details</th>
-                          <th className="px-5 py-4">Duration</th>
-                          <th className="px-5 py-4">Total Days</th>
-                          <th className="px-5 py-4">Applied On</th>
-                          <th className="px-5 py-4">Status</th>
-                          <th className="px-5 py-4 text-right">Action</th>
-                        </tr>
-                      </thead>
-
-                      <tbody className="divide-y divide-slate-100">
-                        {allEmployeeLeaves.map((leave) => {
-                          const employee = leave.employeeId || {};
-
-                          return (
-                            <tr
-                              key={leave._id}
-                              className="align-top transition hover:bg-slate-50"
-                            >
-                              <td className="px-5 py-4">
-                                <div className="flex items-center gap-3">
-                                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
-                                    <UserRound size={18} />
-                                  </div>
-
-                                  <div>
-                                    <p className="font-semibold text-slate-800">
-                                      {employee.name || "Unknown Employee"}
-                                    </p>
-
-                                    <p className="mt-1 text-xs text-slate-500">
-                                      ID: {employee.empId || "N/A"}
-                                    </p>
-
-                                    <p className="mt-1 text-xs text-slate-500">
-                                      {employee.email || ""}
-                                    </p>
-                                  </div>
-                                </div>
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <p className="text-sm font-medium text-slate-700">
-                                  {employee.departmentId?.departmentName ||
-                                    "N/A"}
-                                </p>
-
-                                <p className="mt-1 text-xs text-slate-500">
-                                  {employee.roleId?.roleName || "N/A"}
-                                </p>
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <p className="font-semibold text-slate-800">
-                                  {renderLeaveTitle(leave)}
-                                </p>
-
-                                <p className="mt-1 text-xs text-slate-500">
-                                  {getLeaveCategory(leave)}
-                                </p>
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <p className="text-sm font-medium text-slate-700">
-                                  {formatLeaveDate(getStartDate(leave))}
-                                </p>
-
-                                <p className="mt-1 text-xs text-slate-400">
-                                  to {formatLeaveDate(getEndDate(leave))}
-                                </p>
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <span className="font-semibold text-slate-700">
-                                  {formatDays(leave.totalDays)} days
-                                </span>
-
-                                {hasHalfDay(leave) && (
-                                  <p className="mt-1 text-xs font-medium text-amber-600">
-                                    Includes Half Day
-                                  </p>
-                                )}
-                              </td>
-
-                              <td className="px-5 py-4 text-sm text-slate-600">
-                                {formatDate(leave.createdAt)}
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <LeaveStatusBadge status={leave.status} />
-                              </td>
-
-                              <td className="px-5 py-4 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openEmployeeLeaveDetails(leave)
-                                  }
-                                  title="View Leave Details"
-                                  className="rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600"
-                                >
-                                  <Eye size={17} />
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {/* MOBILE CARDS */}
-
-                  <div className="space-y-3 p-4 md:hidden">
-                    {allEmployeeLeaves.map((leave) => {
-                      const employee = leave.employeeId || {};
-
-                      return (
-                        <div
-                          key={leave._id}
-                          className="rounded-xl border border-slate-200 p-4"
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
-                                <UserRound size={18} />
-                              </div>
-
-                              <div>
-                                <h4 className="font-bold text-slate-800">
-                                  {employee.name || "Unknown Employee"}
-                                </h4>
-
-                                <p className="mt-1 text-xs text-slate-500">
-                                  ID: {employee.empId || "N/A"}
-                                </p>
-                              </div>
-                            </div>
-
-                            <LeaveStatusBadge status={leave.status} />
-                          </div>
-
-                          <div className="mt-3 rounded-lg bg-slate-50 p-3">
-                            <div className="flex items-center gap-2 text-xs text-slate-600">
-                              <Building2 size={14} />
-                              {employee.departmentId?.departmentName || "N/A"}
-                            </div>
-
-                            <p className="mt-1 text-xs text-slate-500">
-                              Role: {employee.roleId?.roleName || "N/A"}
-                            </p>
-                          </div>
-
-                          <div className="mt-3">
-                            <p className="font-semibold text-slate-800">
-                              {renderLeaveTitle(leave)}
-                            </p>
-
-                            <p className="mt-1 text-xs text-slate-500">
-                              {getLeaveCategory(leave)}
-                            </p>
-                          </div>
-
-                          <div className="mt-4 grid grid-cols-2 gap-3">
-                            <div>
-                              <p className="text-xs text-slate-400">
-                                Start Date
-                              </p>
-                              <p className="mt-1 text-sm font-medium text-slate-700">
-                                {formatLeaveDate(getStartDate(leave))}
-                              </p>
-                            </div>
-
-                            <div>
-                              <p className="text-xs text-slate-400">End Date</p>
-                              <p className="mt-1 text-sm font-medium text-slate-700">
-                                {formatLeaveDate(getEndDate(leave))}
-                              </p>
-                            </div>
-
-                            <div>
-                              <p className="text-xs text-slate-400">
-                                Total Days
-                              </p>
-                              <p className="mt-1 text-sm font-semibold text-slate-700">
-                                {formatDays(leave.totalDays)} days
-                              </p>
-                            </div>
-
-                            <div>
-                              <p className="text-xs text-slate-400">
-                                Applied On
-                              </p>
-                              <p className="mt-1 text-sm font-medium text-slate-700">
-                                {formatDate(leave.createdAt)}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="mt-4 border-t border-slate-100 pt-3">
-                            <button
-                              type="button"
-                              onClick={() => openEmployeeLeaveDetails(leave)}
-                              className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-indigo-200 px-3 py-2.5 text-sm font-semibold text-indigo-600 transition hover:bg-indigo-50"
-                            >
-                              <Eye size={16} />
-                              View Leave Details
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          </section>
-        )}
-
         {/* ================= APPLY LEAVE POPUP ================= */}
 
         {showApplyModal && (
@@ -1866,7 +1467,7 @@ const MyLeave = () => {
 
                   <div>
                     <h2 className="text-lg font-bold text-slate-800">
-                      Apply Leave
+                      {editingLeaveId ? "Edit Rejected Leave" : "Apply Leave"}
                     </h2>
 
                     <p className="text-xs text-slate-500">
@@ -2077,6 +1678,155 @@ const MyLeave = () => {
                   </p>
                 </div>
 
+                {/* DOCUMENT UPLOAD */}
+
+<div>
+  <label className="mb-2 block text-sm font-semibold text-slate-700">
+    Supporting Documents
+    <span className="ml-2 text-xs font-normal text-slate-400">
+      (Optional)
+    </span>
+  </label>
+
+  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+    <div className="flex flex-col items-center justify-center gap-2 text-center">
+      <FilePlus2 size={28} className="text-blue-600" />
+
+      <p className="text-sm font-semibold text-slate-700">
+        Upload supporting documents
+      </p>
+
+      <p className="text-xs text-slate-500">
+        PDF, DOC, DOCX, JPG, JPEG, PNG · Maximum 5 MB per file
+      </p>
+
+      <label className="mt-2 cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700">
+        Choose Documents
+
+        <input
+          type="file"
+          multiple
+          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+          className="hidden"
+          disabled={submitting}
+          onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+
+            const validFiles = [];
+            const maxSize = 5 * 1024 * 1024;
+
+            files.forEach((file) => {
+              if (file.size > maxSize) {
+                toast.error(`${file.name} exceeds 5 MB.`);
+                return;
+              }
+
+              validFiles.push(file);
+            });
+
+            setSelectedDocuments((previous) => {
+              const combined = [...previous, ...validFiles];
+
+              if (combined.length > 5) {
+                toast.error("You can upload maximum 5 new files.");
+                return combined.slice(0, 5);
+              }
+
+              return combined;
+            });
+
+            e.target.value = "";
+          }}
+        />
+      </label>
+    </div>
+  </div>
+
+  {/* PREVIOUSLY UPLOADED DOCUMENTS */}
+
+  {existingDocuments.length > 0 && (
+    <div className="mt-3 space-y-2">
+      <p className="text-xs font-semibold text-slate-600">
+        Previously Uploaded Documents
+      </p>
+
+      {existingDocuments.map((document, index) => (
+        <div
+          key={`${document.fileUrl}-${index}`}
+          className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <FileText
+              size={18}
+              className="shrink-0 text-blue-600"
+            />
+
+            <span className="truncate text-sm text-slate-700">
+              {document.fileName || "Document"}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => {
+              setExistingDocuments((previous) =>
+                previous.filter((_, i) => i !== index)
+              );
+            }}
+            className="shrink-0 rounded-lg p-1.5 text-red-500 hover:bg-red-50"
+            title="Remove document"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      ))}
+    </div>
+  )}
+
+  {/* NEWLY SELECTED DOCUMENTS */}
+
+  {selectedDocuments.length > 0 && (
+    <div className="mt-3 space-y-2">
+      <p className="text-xs font-semibold text-slate-600">
+        New Documents
+      </p>
+
+      {selectedDocuments.map((file, index) => (
+        <div
+          key={`${file.name}-${index}`}
+          className="flex items-center justify-between gap-3 rounded-lg border border-blue-100 bg-blue-50/50 p-3"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <FileText
+              size={18}
+              className="shrink-0 text-blue-600"
+            />
+
+            <span className="truncate text-sm text-slate-700">
+              {file.name}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => {
+              setSelectedDocuments((previous) =>
+                previous.filter((_, i) => i !== index)
+              );
+            }}
+            className="shrink-0 rounded-lg p-1.5 text-red-500 hover:bg-red-50"
+            title="Remove document"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      ))}
+    </div>
+  )}
+</div>
+
                 {/* ACTIONS */}
 
                 <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
@@ -2103,7 +1853,7 @@ const MyLeave = () => {
                     ) : (
                       <>
                         <Send size={17} />
-                        Submit Leave Request
+                        {editingLeaveId ? "Update & Resubmit Leave" : "Submit Leave Request"}
                       </>
                     )}
                   </button>
@@ -2115,7 +1865,7 @@ const MyLeave = () => {
 
         {/* ================= LEAVE DETAILS MODAL ================= */}
 
-        {selectedLeave && (
+        {selectedLeave && !showApplyModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
             <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
               <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4">
@@ -2298,18 +2048,43 @@ const MyLeave = () => {
                     {selectedLeave.reason || "No reason provided."}
                   </div>
                 </div>
+{(selectedLeave.rejectionHistory?.length > 0 ||
+  selectedLeave.rejectionReason) && (
+  <div>
+    <p className="mb-3 text-sm font-semibold text-red-700">
+      Rejection History
+    </p>
 
-                {selectedLeave.rejectionReason && (
-                  <div>
-                    <p className="mb-2 text-sm font-semibold text-red-700">
-                      Rejection Reason
-                    </p>
+    <div className="space-y-3">
+      {selectedLeave.rejectionHistory?.length > 0 ? (
+        selectedLeave.rejectionHistory.map((item, index) => (
+          <div
+            key={`${item._id || index}`}
+            className="rounded-xl border border-red-200 bg-red-50 p-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-red-700">
+                Rejection #{index + 1}
+              </p>
 
-                    <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-700">
-                      {selectedLeave.rejectionReason}
-                    </div>
-                  </div>
-                )}
+              <p className="text-xs text-red-500">
+                {formatDateTime(item.rejectedAt)}
+              </p>
+            </div>
+
+            <p className="mt-2 text-sm leading-relaxed text-red-700">
+              {item.reason || "No rejection reason provided."}
+            </p>
+          </div>
+        ))
+      ) : (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-700">
+          {selectedLeave.rejectionReason}
+        </div>
+      )}
+    </div>
+  </div>
+)}
 
                 {selectedLeave.approvedAt && (
                   <div className="rounded-xl border border-green-200 bg-green-50 p-3">
@@ -2348,7 +2123,17 @@ const MyLeave = () => {
                     </p>
                   </div>
                 )}
-
+                {selectedLeaveIsMine &&
+  selectedLeave.status === "Rejected" && (
+    <button
+      type="button"
+      onClick={() => openEditRejectedLeave(selectedLeave)}
+      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700 transition hover:bg-blue-100"
+    >
+      <FileText size={17} />
+      Edit & Resubmit Leave
+    </button>
+  )}
                 {selectedLeaveIsMine && selectedLeave.status === "Pending" && (
                   <button
                     type="button"

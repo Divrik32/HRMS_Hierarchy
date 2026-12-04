@@ -197,8 +197,8 @@ const getCheckInMinutes = (checkIn) => {
 //   Check-in after 10:30 AM (even after 12) -> Late
 // =========================================
 
-const ON_TIME_LIMIT_MINUTES = 10 * 60 + 30; // 10:30 AM
-const ABSENT_CUTOFF_MINUTES = 12 * 60; // 12:00 PM
+const ON_TIME_LIMIT_MINUTES = 10 * 60 + 15; // 10:15 AM
+const ABSENT_CUTOFF_MINUTES = 10 * 60 + 15; // 10:15 AM
 
 const STATUS_OPTIONS = [
   "On Time",
@@ -634,26 +634,31 @@ const HRAllEmployeesAttendance = () => {
     [approvedLeaveDates]
   );
 
-  const getEmployeeDayStatus = useCallback(
-    (employee, attendance, dateKey) => {
-      if (!attendance?.checkIn) {
-        if (isSunday(dateKey)) return "Sunday";
-        if (companyHolidayDates.includes(dateKey)) return "Company Holiday";
-        if (getApprovedLeaveType(employee, dateKey)) return "Planned Leave";
-        if (dateKey < today) return "Unplanned Leave / Absent";
-        if (dateKey === today && getNowMinutes() >= ABSENT_CUTOFF_MINUTES) {
-          return "Unplanned Leave / Absent";
-        }
-        return "Not Checked In";
+const getEmployeeDayStatus = useCallback(
+  (employee, attendance, dateKey) => {
+    if (!attendance?.checkIn) {
+      if (isSunday(dateKey)) return "Sunday";
+      if (companyHolidayDates.includes(dateKey)) return "Company Holiday";
+      if (getApprovedLeaveType(employee, dateKey)) return "Planned Leave";
+      if (dateKey < today) return "Unplanned Leave / Absent";
+
+      if (
+        dateKey === today &&
+        getNowMinutes() > ABSENT_CUTOFF_MINUTES
+      ) {
+        return "Unplanned Leave / Absent";
       }
 
-      const minutes = getCheckInMinutes(attendance.checkIn);
-      if (minutes === null) return "Not Checked In";
+      return "Not Checked In";
+    }
 
-      return minutes <= ON_TIME_LIMIT_MINUTES ? "On Time" : "Late";
-    },
-    [companyHolidayDates, getApprovedLeaveType, today]
-  );
+    const minutes = getCheckInMinutes(attendance.checkIn);
+    if (minutes === null) return "Not Checked In";
+
+    return minutes <= ON_TIME_LIMIT_MINUTES ? "On Time" : "Late";
+  },
+  [companyHolidayDates, getApprovedLeaveType, today]
+);
 
   // =========================================
   // LOAD APPROVED LEAVES (HR)
@@ -1039,6 +1044,78 @@ const HRAllEmployeesAttendance = () => {
     statusFilter,
     matrixDates,
     getEmployeeDayStatus,
+  ]);
+
+  // =========================================
+  // FILTERED SUMMARY (SEARCH + STATUS FILTER)
+  // =========================================
+
+  const displaySummary = useMemo(() => {
+    const eligibleDates =
+      attendanceView === "single"
+        ? [selectedDate].filter(
+            (dateKey) =>
+              !isSunday(dateKey) &&
+              !companyHolidayDates.includes(dateKey)
+          )
+        : matrixDates.filter(
+            (dateKey) =>
+              !isSunday(dateKey) &&
+              !companyHolidayDates.includes(dateKey)
+          );
+
+    let totalEmployees = 0;
+    let checkedIn = 0;
+    let checkedOut = 0;
+
+    if (attendanceView === "single") {
+      totalEmployees = filteredSingleRows.length;
+
+      if (eligibleDates.length > 0) {
+        checkedIn = filteredSingleRows.filter(
+          (row) => Boolean(row.attendance?.checkIn)
+        ).length;
+
+        checkedOut = filteredSingleRows.filter(
+          (row) => Boolean(row.attendance?.checkOut)
+        ).length;
+      }
+    } else {
+      totalEmployees = filteredMatrixEmployees.length;
+
+      filteredMatrixEmployees.forEach((item) => {
+        const attendanceByDate = new Map(
+          (item.attendance || []).map((attendance) => [
+            getAttendanceDateKey(attendance.attendanceDate),
+            attendance,
+          ])
+        );
+
+        eligibleDates.forEach((dateKey) => {
+          const attendance = attendanceByDate.get(dateKey);
+
+          if (attendance?.checkIn) checkedIn += 1;
+          if (attendance?.checkOut) checkedOut += 1;
+        });
+      });
+    }
+
+    return {
+      totalEmployees,
+      checkedIn,
+      checkedOut,
+      notCheckedIn: Math.max(
+        0,
+        totalEmployees * eligibleDates.length - checkedIn
+      ),
+    };
+  }, [
+    attendanceView,
+    selectedDate,
+    matrixDates,
+    companyHolidayDates,
+    filteredSingleRows,
+    filteredMatrixEmployees,
   ]);
 
   // =========================================
@@ -1577,7 +1654,7 @@ const HRAllEmployeesAttendance = () => {
                     Total Employees
                   </p>
                   <p className="mt-0.5 text-2xl font-bold text-slate-800">
-                    {summary.totalEmployees}
+                    {displaySummary.totalEmployees}
                   </p>
                 </div>
               </div>
@@ -1589,7 +1666,7 @@ const HRAllEmployeesAttendance = () => {
                 <div>
                   <p className="text-xs font-medium text-blue-700">Checked In</p>
                   <p className="mt-0.5 text-2xl font-bold text-blue-700">
-                    {summary.checkedIn}
+                    {displaySummary.checkedIn}
                   </p>
                 </div>
               </div>
@@ -1603,7 +1680,7 @@ const HRAllEmployeesAttendance = () => {
                     Checked Out
                   </p>
                   <p className="mt-0.5 text-2xl font-bold text-emerald-700">
-                    {summary.checkedOut}
+                    {displaySummary.checkedOut}
                   </p>
                 </div>
               </div>
@@ -1617,7 +1694,7 @@ const HRAllEmployeesAttendance = () => {
                     Not Checked In
                   </p>
                   <p className="mt-0.5 text-2xl font-bold text-amber-700">
-                    {summary.notCheckedIn}
+                    {displaySummary.notCheckedIn}
                   </p>
                 </div>
               </div>
@@ -1722,24 +1799,24 @@ const HRAllEmployeesAttendance = () => {
                               <td className={cellClass}>
                                 <div className="flex items-center justify-center gap-1">
                                   <TimePill value={attendance?.checkIn} type="in" />
-                                  <EditTimeButton
+                                  {/* <EditTimeButton
                                     label="Edit Check In Time"
                                     onClick={() =>
                                       openEditModal(employee, selectedDate, attendance)
                                     }
-                                  />
+                                  /> */}
                                 </div>
                               </td>
 
                               <td className={cellClass}>
                                 <div className="flex items-center justify-center gap-1">
                                   <TimePill value={attendance?.checkOut} type="out" />
-                                  <EditTimeButton
+                                  {/* <EditTimeButton
                                     label="Edit Check Out Time"
                                     onClick={() =>
                                       openEditModal(employee, selectedDate, attendance)
                                     }
-                                  />
+                                  /> */}
                                 </div>
                               </td>
 

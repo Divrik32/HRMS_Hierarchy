@@ -1604,6 +1604,7 @@ const Timesheet = () => {
 const OPEN_ATTENDANCE_REQUESTS_EVENT = "open-attendance-requests";
 
 const AttendanceRequests = () => {
+  const [originalEditValues, setOriginalEditValues] = useState({});
   const [savingId, setSavingId] = useState(null);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1774,11 +1775,20 @@ const handleStatusChange = (request) => {
 
     setEditingId(request._id);
 
-    setEditForm({
-      checkIn: toTimeInput(attendance.checkIn),
-      checkOut: toTimeInput(attendance.checkOut),
-      request: request.request || "",
-    });
+setEditForm({
+  checkIn: toTimeInput(attendance.checkIn),
+  checkOut: toTimeInput(attendance.checkOut),
+  request: request.request || "",
+});
+
+setOriginalEditValues((prev) => ({
+  ...prev,
+  [request._id]: {
+    checkIn: toTimeInput(attendance.checkIn),
+    checkOut: toTimeInput(attendance.checkOut),
+    request: request.request || "",
+  },
+}));
   };
 
   const handleEditChange = (e) => {
@@ -1789,6 +1799,7 @@ const handleStatusChange = (request) => {
       [name]: value,
     }));
   };
+
 const handleSubmit = async (request) => {
   try {
     const employeeId =
@@ -1804,56 +1815,62 @@ const handleSubmit = async (request) => {
       return;
     }
 
-    const payload = {
-      employeeId,
-      date: request.attendanceDate,
-    };
+    // Original values when HR opened edit
+    const original = originalEditValues?.[request._id] || {};
 
-    if (editForm.checkIn) {
-      payload.checkInTime = editForm.checkIn;
-    }
+    // Check whether attendance times were actually changed
+    const checkInChanged =
+      (editForm.checkIn || "") !== (original.checkIn || "");
 
-    if (editForm.checkOut) {
-      payload.checkOutTime = editForm.checkOut;
-    }
+    const checkOutChanged =
+      (editForm.checkOut || "") !== (original.checkOut || "");
 
-    if (!payload.checkInTime && !payload.checkOutTime) {
-      toast.error("Please enter Check In or Check Out time.");
-      return;
-    }
+    const timesChanged = checkInChanged || checkOutChanged;
 
     setSavingId(request._id);
 
-    // 1. Update attendance
-    const attendanceResponse = await api.put(
-      "/attendance/update-employee-time",
-      payload
-    );
+    // 1. Update attendance ONLY when Check In / Check Out changed
+    if (timesChanged) {
+      const payload = {
+        employeeId,
+        date: request.attendanceDate,
+      };
 
-    if (!attendanceResponse.data?.success) {
-      throw new Error(
-        attendanceResponse.data?.message ||
-          "Failed to update attendance."
+      if (checkInChanged) {
+        payload.checkInTime = editForm.checkIn;
+      }
+
+      if (checkOutChanged) {
+        payload.checkOutTime = editForm.checkOut;
+      }
+
+      const attendanceResponse = await api.put(
+        "/attendance/update-employee-time",
+        payload
       );
+
+      if (!attendanceResponse.data?.success) {
+        throw new Error(
+          attendanceResponse.data?.message ||
+            "Failed to update attendance."
+        );
+      }
     }
 
-    // 2. Get selected status
-    const selectedStatus =
-      request.selectedStatus ?? request.status;
-
-    // 3. Mark request as submitted
+    // 3. Submit request (even when no attendance time was changed)
     const statusResponse = await api.patch(
       `/attendance/attendance-request/${request._id}/status`,
       {
-        status: selectedStatus,
+        status: "Done",
         isSubmitted: true,
+        request: editForm.request,
       }
     );
 
     if (!statusResponse.data?.success) {
       throw new Error(
         statusResponse.data?.message ||
-          "Attendance updated, but request submission failed."
+          "Failed to submit attendance request."
       );
     }
 
@@ -1881,6 +1898,7 @@ const handleSubmit = async (request) => {
     setSavingId(null);
   }
 };
+
 
   return (
     <>
@@ -1922,7 +1940,6 @@ const handleSubmit = async (request) => {
       </div>
 
       {/* Attendance Requests Popup */}
-
       {isOpen && (
         <div
           className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-5"
@@ -1978,13 +1995,11 @@ const handleSubmit = async (request) => {
                 <div className="min-w-[1200px]">
                   {requests.map((request) => {
                     const employee = request.employeeId || {};
-
                     const attendance = request.attendance || {};
-
-                    const isDone =
-  (request.selectedStatus ?? request.status) === "Done";
                     const isEditing = editingId === request._id;
-
+                    const originalValues = originalEditValues[request._id];
+                    const hasChanges = isEditing && originalValues && ( editForm.checkIn !== originalValues.checkIn || editForm.checkOut !== originalValues.checkOut || editForm.request !== originalValues.request);
+                    const isDone = hasChanges ? true : (request.selectedStatus ?? request.status) === "Done";
                     const profilePic = employee.profilePic
                       ? employee.profilePic.startsWith("http")
                         ? employee.profilePic
@@ -2177,7 +2192,7 @@ const handleSubmit = async (request) => {
     type="button"
     title="Submit"
     onClick={() => handleSubmit(request)}
-    disabled={savingId === request._id}
+    disabled={savingId === request._id || !isDone}
     className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-600 border border-blue-200 transition hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed"
   >
     {savingId === request._id ? (

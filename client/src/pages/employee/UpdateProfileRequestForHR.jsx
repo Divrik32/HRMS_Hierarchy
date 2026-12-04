@@ -22,6 +22,7 @@ const STATUS_STYLES = {
 };
 
 const REQUEST_LABELS = {
+  PROFILE_DETAILS: "Profile Details",
   PROFILE_PICTURE: "Profile Picture",
   DOCUMENT: "Document",
   PASSWORD: "Password",
@@ -72,6 +73,28 @@ const getRequestDetails = (request) => {
   const oldData = request.oldData || {};
   const newData = request.newData || {};
 
+  if (request.requestType === "PROFILE_DETAILS") {
+    const changedFields = Object.keys(newData);
+
+    if (!changedFields.length) {
+      return "Employee submitted a profile details change request.";
+    }
+
+    return `Employee requested changes to: ${changedFields
+      .map((field) => {
+        const labels = {
+          name: "Full Name",
+          email: "Email",
+          phone: "Phone",
+          gender: "Gender",
+          presentAddress: "Present Address",
+        };
+
+        return labels[field] || field;
+      })
+      .join(", ")}`;
+  }
+
   if (request.requestType === "PROFILE_PICTURE") {
     return request.action === "REMOVE"
       ? "Employee requested to remove the profile picture."
@@ -114,6 +137,210 @@ const RequestIcon = ({ requestType }) => {
   }
 
   return <FileText size={19} />;
+};
+
+const ProfileDetailsPreview = ({ request }) => {
+  if (request.requestType !== "PROFILE_DETAILS") {
+    return null;
+  }
+
+  const oldData = request.oldData || {};
+  const newData = request.newData || {};
+
+  const fieldLabels = {
+    name: "Full Name",
+    email: "Email",
+    phone: "Phone",
+    gender: "Gender",
+    presentAddress: "Present Address",
+  };
+
+  const changedFields = Object.keys(newData);
+
+  if (!changedFields.length) {
+    return null;
+  }
+
+  return (
+    <div className="mt-3 overflow-hidden rounded-xl border border-slate-200">
+      <div className="grid grid-cols-2 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-600">
+        <span>Current Details</span>
+        <span>Requested Details</span>
+      </div>
+
+      <div className="divide-y divide-slate-100">
+        {changedFields.map((field) => (
+          <div
+            key={field}
+            className="grid grid-cols-2 gap-3 px-3 py-3"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-500">
+                {fieldLabels[field] || field}
+              </p>
+
+              <p className="mt-1 break-words text-sm text-slate-700">
+                {oldData[field] || "—"}
+              </p>
+            </div>
+
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-emerald-700">
+                {fieldLabels[field] || field}
+              </p>
+
+              <p className="mt-1 break-words text-sm font-semibold text-emerald-800">
+                {newData[field] || "—"}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+const ProfileFilePreview = ({ request }) => {
+  const oldData = request.oldData || {};
+  const newData = request.newData || {};
+
+  const serverUrl = api.defaults.baseURL?.replace(/\/api\/?$/, "");
+const getFileUrl = (file) => {
+  if (!file) return "";
+
+  const filePath =
+    typeof file === "string"
+      ? file
+      : file.filePath || file.path || file.url;
+
+  if (!filePath) return "";
+
+  if (filePath.startsWith("http")) {
+    return filePath;
+  }
+
+  const serverUrl = api.defaults.baseURL?.replace(/\/api\/?$/, "");
+
+  // Pending profile-change files are stored
+  // inside uploads/profile-change-requests/EMPLOYEE_ID/
+  if (!filePath.includes("/")) {
+    return `${serverUrl}/uploads/profile-change-requests/${request.employeeId?._id || request.employeeId}/${filePath}`;
+  }
+
+  return `${serverUrl}/uploads/${filePath.replace(/^\/?uploads\//, "")}`;
+};
+  // PROFILE PICTURE PREVIEW
+  if (request.requestType === "PROFILE_PICTURE") {
+    if (request.action === "REMOVE") {
+      return (
+        <p className="mt-2 text-xs text-slate-500">
+          Employee requested to remove the profile picture.
+        </p>
+      );
+    }
+
+    const imageUrl = getFileUrl(newData);
+
+    return (
+      <div className="mt-3">
+        {imageUrl ? (
+          <a href={imageUrl} target="_blank" rel="noopener noreferrer">
+            <img
+              src={imageUrl}
+              alt="Requested profile picture"
+              className="h-32 w-32 rounded-xl border border-slate-200 object-cover"
+            />
+          </a>
+        ) : (
+          <p className="text-xs text-amber-600">
+            Profile picture file information is unavailable.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // DOCUMENT PREVIEW
+  if (request.requestType === "DOCUMENT") {
+    if (request.action === "DELETE") {
+      return null;
+    }
+
+    const file = newData;
+    const fileUrl = getFileUrl(file);
+
+    const fileName =
+      file.originalName ||
+      file.fileName ||
+      file.documentName ||
+      oldData.originalName ||
+      "Employee document";
+
+    const isImage =
+      /\.(jpg|jpeg|png|webp|gif|bmp|tiff?)$/i.test(fileName) ||
+      file.mimeType?.startsWith("image/") ||
+      file.mimetype?.startsWith("image/");
+
+    const isPdf =
+      /\.pdf$/i.test(fileName) ||
+      file.mimeType === "application/pdf" ||
+      file.mimetype === "application/pdf";
+
+    return (
+      <div className="mt-3 max-w-md rounded-xl border border-slate-200 p-3">
+        <p className="mb-2 text-sm font-semibold text-slate-700">
+          {file.documentName || "Document Preview"}
+        </p>
+
+        {fileUrl && isImage && (
+          <a href={fileUrl} target="_blank" rel="noopener noreferrer">
+            <img
+              src={fileUrl}
+              alt={fileName}
+              className="max-h-64 w-full rounded-lg bg-slate-50 object-contain"
+            />
+          </a>
+        )}
+
+        {fileUrl && isPdf && (
+          <iframe
+            src={fileUrl}
+            title={fileName}
+            className="h-64 w-full rounded-lg border border-slate-200"
+          />
+        )}
+
+        {fileUrl && !isImage && !isPdf && (
+          <p className="text-xs text-slate-500">
+            Preview is not available for this file type.
+          </p>
+        )}
+
+        {!fileUrl && (
+          <p className="text-xs text-amber-600">
+            Document file path is unavailable in this request.
+          </p>
+        )}
+
+        {fileUrl && (
+          <a
+            href={fileUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-flex items-center gap-2 text-sm font-semibold text-indigo-600 hover:text-indigo-800"
+          >
+            <Upload size={15} />
+            Open Document
+          </a>
+        )}
+
+        <p className="mt-2 truncate text-xs text-slate-500">
+          {fileName}
+        </p>
+      </div>
+    );
+  }
+
+  return null;
 };
 
 const StatusPill = ({ status }) => (
@@ -401,7 +628,8 @@ const UpdateProfileRequestForHR = () => {
                       <p className="mt-1 text-sm leading-relaxed text-[#5F7184]">
                         {getRequestDetails(request)}
                       </p>
-
+                      <ProfileDetailsPreview request={request} />
+                      <ProfileFilePreview request={request} />
                       {employee.email && (
                         <p className="mt-1 text-xs text-slate-500">
                           {employee.email}

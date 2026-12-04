@@ -1149,68 +1149,120 @@ export const updateMyEmployeeProfile = async (req, res) => {
     const profilePicFile = req.files?.profilePic?.[0] || null;
     const uploadedDocuments = req.files?.documents || [];
 
-    // -----------------------------------------
-    // NORMAL PROFILE FIELD UPDATES
-    // -----------------------------------------
+// -----------------------------------------
+// PROFILE DETAILS CHANGE REQUEST
+// -----------------------------------------
 
-    if (name !== undefined) {
-      if (typeof name !== "string" || !name.trim()) {
-        throw new Error("Name cannot be empty");
-      }
+const requestedProfileDetails = {};
 
-      employee.name = name.trim();
+const editableFields = [
+  "name",
+  "phone",
+  "presentAddress",
+  "gender",
+  "email",
+];
+
+const normalizeProfileValue = (field, value) => {
+  if (typeof value !== "string") {
+    throw new Error(`${field} must be a string`);
+  }
+
+  const trimmedValue = value.trim();
+
+  if (!trimmedValue) {
+    throw new Error(`${field} cannot be empty`);
+  }
+
+  if (field === "email") {
+    return trimmedValue.toLowerCase();
+  }
+
+  return trimmedValue;
+};
+
+for (const field of editableFields) {
+  if (req.body[field] === undefined) {
+    continue;
+  }
+
+  const newValue = normalizeProfileValue(
+    field,
+    req.body[field]
+  );
+
+  if (
+    field === "gender" &&
+    !["Male", "Female", "Other"].includes(newValue)
+  ) {
+    throw new Error("Gender must be Male, Female or Other");
+  }
+
+  const oldValue =
+    typeof employee[field] === "string"
+      ? employee[field].trim()
+      : employee[field] || "";
+
+  if (newValue !== oldValue) {
+    requestedProfileDetails[field] = newValue;
+  }
+}
+
+// Create one request for all changed profile details.
+if (Object.keys(requestedProfileDetails).length > 0) {
+  const existingProfileDetailsRequest =
+    await ProfileChangeRequest.findOne({
+      employeeId: employee._id,
+      requestType: "PROFILE_DETAILS",
+      status: { $in: ["Pending", "Processing"] },
+    });
+
+  if (existingProfileDetailsRequest) {
+    const error = new Error(
+      "A profile details change request is already pending"
+    );
+
+    error.statusCode = 409;
+    throw error;
+  }
+
+  // Validate email uniqueness before creating request.
+  if (requestedProfileDetails.email) {
+    const existingEmail = await Employee.findOne({
+      email: requestedProfileDetails.email,
+      _id: { $ne: employee._id },
+    });
+
+    if (existingEmail) {
+      const error = new Error(
+        "This email is already used by another employee"
+      );
+
+      error.statusCode = 409;
+      throw error;
     }
+  }
 
-    if (phone !== undefined) {
-      if (typeof phone !== "string" || !phone.trim()) {
-        throw new Error("Phone cannot be empty");
-      }
+  const oldData = {};
+  const newData = {};
 
-      employee.phone = phone.trim();
-    }
+  for (const field of Object.keys(requestedProfileDetails)) {
+    oldData[field] = employee[field] || "";
+    newData[field] = requestedProfileDetails[field];
+  }
 
-    if (presentAddress !== undefined) {
-      if (
-        typeof presentAddress !== "string" ||
-        !presentAddress.trim()
-      ) {
-        throw new Error("Present address cannot be empty");
-      }
+  const profileDetailsRequest =
+    await ProfileChangeRequest.create({
+      employeeId: employee._id,
+      companyId: employee.companyId,
+      requestType: "PROFILE_DETAILS",
+      action: "UPDATE",
+      oldData,
+      newData,
+    });
 
-      employee.presentAddress = presentAddress.trim();
-    }
-
-    if (gender !== undefined) {
-      if (!["Male", "Female", "Other"].includes(gender)) {
-        throw new Error("Gender must be Male, Female or Other");
-      }
-
-      employee.gender = gender;
-    }
-
-    if (email !== undefined) {
-      if (typeof email !== "string" || !email.trim()) {
-        throw new Error("Email cannot be empty");
-      }
-
-      const normalizedEmail = email.trim().toLowerCase();
-
-      const existingEmail = await Employee.findOne({
-        email: normalizedEmail,
-        _id: { $ne: employee._id },
-      });
-
-      if (existingEmail) {
-        const error = new Error(
-          "This email is already used by another employee"
-        );
-
-        error.statusCode = 409;
-        throw error;
-      }
-
-      employee.email = normalizedEmail;
-    }
+  createdRequests.push(profileDetailsRequest._id);
+}
 
     // -----------------------------------------
     // PROFILE PICTURE CHANGE REQUEST
@@ -1462,10 +1514,10 @@ export const updateMyEmployeeProfile = async (req, res) => {
       );
     }
 
-    // Save normal fields only.
-    // Picture and documents remain unchanged until HR approval.
-    await employee.save();
-    normalFieldsSaved = true;
+// Profile details, picture and documents are saved
+// only after HR approval.
+// Requests have been created successfully.
+normalFieldsSaved = true;
 
     const updatedEmployee = await Employee.findById(employee._id)
       .select("-password -resetOtp -resetOtpExpire")
@@ -2055,11 +2107,12 @@ export const approveProfileChangeRequest = async (req, res) => {
       throw new Error("Employee not found in HR's company.");
     }
 
-    const validActions = {
-      PROFILE_PICTURE: ["UPDATE", "REMOVE"],
-      DOCUMENT: ["ADD", "UPDATE", "DELETE"],
-      PASSWORD: ["CHANGE"],
-    };
+const validActions = {
+  PROFILE_DETAILS: ["UPDATE"],
+  PROFILE_PICTURE: ["UPDATE", "REMOVE"],
+  DOCUMENT: ["ADD", "UPDATE", "DELETE"],
+  PASSWORD: ["CHANGE"],
+};
 
     if (
       !validActions[request.requestType]?.includes(request.action)
@@ -2129,6 +2182,69 @@ export const approveProfileChangeRequest = async (req, res) => {
       if (!requestToUpdate) {
         throw new Error("Request is no longer available for approval.");
       }
+
+      // -----------------------------------------
+// PROFILE DETAILS
+// -----------------------------------------
+
+if (requestToUpdate.requestType === "PROFILE_DETAILS") {
+  const allowedFields = [
+    "name",
+    "phone",
+    "presentAddress",
+    "gender",
+    "email",
+  ];
+
+  const newData = requestToUpdate.newData || {};
+
+  const requestedFields = Object.keys(newData);
+
+  if (requestedFields.length === 0) {
+    throw new Error("No profile details found in this request.");
+  }
+
+  for (const field of requestedFields) {
+    if (!allowedFields.includes(field)) {
+      throw new Error(
+        `Invalid profile field in request: ${field}`
+      );
+    }
+
+    const value = newData[field];
+
+    if (typeof value !== "string" || !value.trim()) {
+      throw new Error(`${field} cannot be empty`);
+    }
+
+    const normalizedValue =
+      field === "email"
+        ? value.trim().toLowerCase()
+        : value.trim();
+
+    if (
+      field === "gender" &&
+      !["Male", "Female", "Other"].includes(normalizedValue)
+    ) {
+      throw new Error("Invalid gender value.");
+    }
+
+    if (field === "email") {
+      const existingEmail = await Employee.findOne({
+        email: normalizedValue,
+        _id: { $ne: employeeToUpdate._id },
+      }).session(session);
+
+      if (existingEmail) {
+        throw new Error(
+          "This email is already used by another employee."
+        );
+      }
+    }
+
+    employeeToUpdate[field] = normalizedValue;
+  }
+}
 
       // -----------------------------------------
       // PROFILE PICTURE

@@ -1,4 +1,7 @@
 import express from "express";
+import multer from "multer";
+import path from "path";
+import fs from "fs";
 
 import {
   createLeaveRequest,
@@ -7,8 +10,8 @@ import {
   getSuperAdminPendingLeaveRequests,
   approveLeaveRequest,
   rejectLeaveRequest,
+  resubmitLeaveRequest,
   withdrawLeaveRequest,
-  // Super Admin All Employee Leaves
   getAllEmployeeLeaves,
   getAllCompanyEmployeeLeavesForSuperAdmin,
   getMyLeaveBalance,
@@ -22,11 +25,142 @@ import { getCompOffCalendar } from "../services/leaveBusinessLogics.js";
 const router = express.Router();
 
 // =====================================================
+// MULTER CONFIGURATION
+// =====================================================
+
+const uploadDirectory = path.join(
+  process.cwd(),
+  "uploads",
+  "leaves"
+);
+
+if (!fs.existsSync(uploadDirectory)) {
+  fs.mkdirSync(uploadDirectory, { recursive: true });
+}
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadDirectory);
+  },
+
+  filename: (req, file, cb) => {
+    const extension = path.extname(file.originalname).toLowerCase();
+
+    const safeName = path
+      .basename(file.originalname, extension)
+      .replace(/[^a-zA-Z0-9_-]/g, "_");
+
+    const uniqueName = `${Date.now()}-${Math.round(
+      Math.random() * 1e9
+    )}-${safeName}${extension}`;
+
+    cb(null, uniqueName);
+  },
+});
+
+const allowedMimeTypes = [
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "image/jpeg",
+  "image/png",
+];
+
+const fileFilter = (req, file, cb) => {
+  if (allowedMimeTypes.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(
+      new Error(
+        "Only PDF, DOC, DOCX, JPG, JPEG and PNG files are allowed."
+      ),
+      false
+    );
+  }
+};
+
+const upload = multer({
+  storage,
+  fileFilter,
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    files: 5,
+  },
+});
+
+const attachUploadedDocuments = (req, res, next) => {
+  try {
+    // Parse leaveDates from FormData
+    if (typeof req.body.leaveDates === "string") {
+      req.body.leaveDates = JSON.parse(req.body.leaveDates);
+    }
+
+    if (!Array.isArray(req.body.leaveDates)) {
+      return res.status(400).json({
+        success: false,
+        message: "Leave dates must be an array.",
+      });
+    }
+
+    // Convert FormData boolean string to actual boolean
+    if (typeof req.body.isUnpaidLeave === "string") {
+      req.body.isUnpaidLeave =
+        req.body.isUnpaidLeave === "true";
+    }
+
+    // Parse existing documents retained during editing
+    let existingDocuments = [];
+
+    if (req.body.documents) {
+      existingDocuments =
+        typeof req.body.documents === "string"
+          ? JSON.parse(req.body.documents)
+          : req.body.documents;
+
+      if (!Array.isArray(existingDocuments)) {
+        return res.status(400).json({
+          success: false,
+          message: "Documents must be an array.",
+        });
+      }
+    }
+
+    // Add newly uploaded files
+    const uploadedDocuments = (req.files || []).map((file) => ({
+      fileName: file.originalname,
+      fileUrl: `/uploads/leaves/${file.filename}`,
+      fileType: file.mimetype,
+      uploadedAt: new Date(),
+    }));
+
+    req.body.documents = [
+      ...existingDocuments,
+      ...uploadedDocuments,
+    ];
+
+    next();
+  } catch (error) {
+    console.error("Attach Leave Documents Error:", error);
+
+    return res.status(400).json({
+      success: false,
+      message: "Invalid leave form data.",
+      error: error.message,
+    });
+  }
+};
+
+// =====================================================
 // EMPLOYEE — LEAVE APPLICATION
 // =====================================================
 
-router.post("/", employeeAuth, createLeaveRequest);
-
+router.post(
+  "/",
+  employeeAuth,
+  upload.array("documents", 5),
+  attachUploadedDocuments,
+  createLeaveRequest
+);
 
 // =====================================================
 // EMPLOYEE — OWN LEAVE INFORMATION
@@ -48,6 +182,18 @@ router.get(
   "/comp-off/calendar",
   employeeAuth,
   getCompOffCalendar
+);
+
+// =====================================================
+// EMPLOYEE — RESUBMIT REJECTED LEAVE REQUEST
+// =====================================================
+
+router.patch(
+  "/:leaveRequestId/resubmit",
+  employeeAuth,
+  upload.array("documents", 5),
+  attachUploadedDocuments,
+  resubmitLeaveRequest
 );
 
 // =====================================================
@@ -105,7 +251,7 @@ router.patch(
 );
 
 // =====================================================
-// SUPER ADMIN AND HR — ALL EMPLOYEE LEAVES (READ ONLY)
+// SUPER ADMIN AND HR — ALL EMPLOYEE LEAVES
 // =====================================================
 
 router.get(
@@ -120,14 +266,20 @@ router.get(
   getAllEmployeeLeaves
 );
 
-// Employee
+// =====================================================
+// EMPLOYEE — CURRENT YEAR LEAVE SUMMARY
+// =====================================================
+
 router.get(
   "/employee/current-year-summary",
   employeeAuth,
   getCompanyCurrentYearLeaveSummary
 );
 
-// Super Admin
+// =====================================================
+// SUPER ADMIN — COMPANY CURRENT YEAR LEAVE SUMMARY
+// =====================================================
+
 router.get(
   "/company/:companyId/current-year-summary",
   superAdminCompanyAuth,

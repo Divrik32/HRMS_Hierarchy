@@ -11,6 +11,7 @@ import {
   getLast18DaysWorkingReport,
   getMonthlyDailyAttendancePercentage,
   getMyAttendance,
+  getMyAttendanceRequestHistory,
   getTodayDepartmentAttendancePercentage,
   requestForHRAttendance,
   updateAttendanceRequestStatus,
@@ -58,7 +59,7 @@ router.get(
   employeeAuth,
   getAllAttendanceRequests
 );
-
+router.get("/my-attendance-request-history", employeeAuth, getMyAttendanceRequestHistory);
 router.delete(
   "/attendance-request/:requestId",
   employeeAuth,

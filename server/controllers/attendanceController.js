@@ -1310,7 +1310,7 @@ export const requestForHRAttendance = async (req, res) => {
 export const updateAttendanceRequestStatus = async (req, res) => {
   try {
     const { requestId } = req.params;
-    const { status, isSubmitted } = req.body;
+    const { status, isSubmitted, request } = req.body;
 
     const companyId = getCompanyId(req);
 
@@ -1321,7 +1321,6 @@ export const updateAttendanceRequestStatus = async (req, res) => {
       });
     }
 
-    // Validate request ID
     if (!mongoose.Types.ObjectId.isValid(requestId)) {
       return res.status(400).json({
         success: false,
@@ -1329,15 +1328,6 @@ export const updateAttendanceRequestStatus = async (req, res) => {
       });
     }
 
-    // Validate status
-    if (!["Pending", "Done"].includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: "Status must be either Pending or Done.",
-      });
-    }
-
-    // Validate isSubmitted when provided
     if (
       isSubmitted !== undefined &&
       typeof isSubmitted !== "boolean"
@@ -1348,13 +1338,28 @@ export const updateAttendanceRequestStatus = async (req, res) => {
       });
     }
 
+    // A submitted request must always be marked Done.
+    const finalStatus =
+      isSubmitted === true ? "Done" : status;
+
+    if (!["Pending", "Done"].includes(finalStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: "Status must be either Pending or Done.",
+      });
+    }
+
     const updateData = {
-      status,
+      status: finalStatus,
     };
 
-    // Only update isSubmitted when explicitly provided
     if (isSubmitted !== undefined) {
       updateData.isSubmitted = isSubmitted;
+    }
+
+    // Update description when provided.
+    if (typeof request === "string") {
+      updateData.request = request.trim();
     }
 
     const attendanceRequest =
@@ -1381,9 +1386,10 @@ export const updateAttendanceRequestStatus = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: isSubmitted === true
-        ? "Attendance request submitted successfully."
-        : `Attendance request status updated to ${status} successfully.`,
+      message:
+        isSubmitted === true
+          ? "Attendance request submitted successfully."
+          : `Attendance request status updated to ${finalStatus} successfully.`,
       attendanceRequest,
     });
 
@@ -1466,6 +1472,42 @@ export const getAllAttendanceRequests = async (req, res) => {
       success: false,
       message:
         error.message || "Failed to fetch attendance requests.",
+    });
+  }
+};
+export const getMyAttendanceRequestHistory = async (req, res) => {
+  try {
+    const employeeId = req.user.id;
+    const companyId = req.user.companyId;
+    const { attendanceDate } = req.query;
+
+    if (!attendanceDate) {
+      return res.status(400).json({
+        success: false,
+        message: "Attendance date is required.",
+      });
+    }
+
+    const requests = await AttendanceRequest.find({
+      employeeId,
+      companyId,
+      attendanceDate,
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      totalRequests: requests.length,
+      requests,
+    });
+  } catch (error) {
+    console.error("Get My Attendance Request History Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message:
+        error.message || "Failed to fetch attendance request history.",
     });
   }
 };

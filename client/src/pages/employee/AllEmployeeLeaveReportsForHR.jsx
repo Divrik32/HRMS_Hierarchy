@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import {
@@ -7,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Eye,
+  FileText,
   Moon,
   Send,
   Sun,
@@ -346,7 +346,7 @@ const LeaveDetailsModal = ({
       });
     }
   }, [panel]);
-
+  const API_ORIGIN = api.defaults.baseURL.replace(/\/api\/?$/, "");
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
@@ -519,6 +519,57 @@ const LeaveDetailsModal = ({
             </div>
           </div>
 
+{/* Uploaded Documents */}
+{Array.isArray(leave.documents) && leave.documents.length > 0 && (
+  <div>
+    <div className="mb-3 flex items-center gap-2">
+      <FileText size={17} className="text-slate-600" />
+      <p className="text-sm font-semibold text-slate-800">
+        Uploaded Documents
+      </p>
+      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
+        {leave.documents.length}
+      </span>
+    </div>
+
+    <div className="space-y-2">
+      {leave.documents.map((doc, index) => (
+        <div
+          key={`${doc.fileUrl}-${index}`}
+          className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <FileText
+              size={20}
+              className="shrink-0 text-blue-600"
+            />
+
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-slate-800">
+                {doc.fileName || `Document ${index + 1}`}
+              </p>
+
+              <p className="text-xs text-slate-500">
+                {doc.fileType || "File"}
+              </p>
+            </div>
+          </div>
+
+<a
+  href={`${API_ORIGIN}${doc.fileUrl}`}
+  target="_blank"
+  rel="noopener noreferrer"
+  className="shrink-0 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
+>
+  View
+</a>
+        </div>
+      ))}
+    </div>
+  </div>
+)}
+
+
           {/* Approved information */}
           {leave.approvedAt && (
             <div className="rounded-xl border border-green-200 bg-green-50 p-3">
@@ -532,30 +583,80 @@ const LeaveDetailsModal = ({
             </div>
           )}
 
-          {/* Rejected information */}
-          {leave.rejectionReason && (
-            <div>
-              <p className="mb-2 text-sm font-semibold text-red-700">
-                Rejection Reason
-              </p>
 
-              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-700">
-                {leave.rejectionReason}
+{/* Rejection History */}
+{(() => {
+  const history = Array.isArray(leave.rejectionHistory)
+    ? leave.rejectionHistory
+    : [];
+
+  const rejectionItems = history.length
+    ? history
+    : leave.rejectionReason
+      ? [{
+          reason: leave.rejectionReason,
+          rejectedAt: leave.rejectedAt,
+        }]
+      : [];
+
+  if (!rejectionItems.length) return null;
+
+  return (
+    <div>
+      <div className="mb-3 flex items-center justify-between">
+        <p className="text-sm font-semibold text-red-700">
+          Rejection History
+        </p>
+
+        <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">
+          {rejectionItems.length}{" "}
+          {rejectionItems.length === 1 ? "Rejection" : "Rejections"}
+        </span>
+      </div>
+
+      <div className="space-y-3">
+        {rejectionItems.map((item, index) => {
+          const rejectionReason =
+            typeof item === "string"
+              ? item
+              : item.reason ||
+                item.rejectionReason ||
+                item.message ||
+                "No rejection reason provided.";
+
+          const rejectedAt =
+            typeof item === "object"
+              ? item.rejectedAt || item.createdAt
+              : null;
+
+          return (
+            <div
+              key={item._id || index}
+              className="rounded-xl border border-red-200 bg-red-50 p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-red-800">
+                  Rejection #{index + 1}
+                </p>
+
+                {rejectedAt && (
+                  <p className="text-xs text-red-600">
+                    {formatDateTime(rejectedAt)}
+                  </p>
+                )}
               </div>
-            </div>
-          )}
 
-          {leave.rejectedAt && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-3">
-              <p className="text-sm font-semibold text-red-800">
-                Rejected On
-              </p>
-
-              <p className="mt-1 text-sm text-red-700">
-                {formatDateTime(leave.rejectedAt)}
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-red-700">
+                {rejectionReason}
               </p>
             </div>
-          )}
+          );
+        })}
+      </div>
+    </div>
+  );
+})()}
+
 
           {/* Pending actions */}
           {isPending && (

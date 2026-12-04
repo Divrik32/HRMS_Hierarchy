@@ -448,10 +448,11 @@ const RcoCommentModal = ({ rcoData, onClose }) => {
 
 const MyAttendance = () => {
   const today = getTodayDate();
-
   const [startDate, setStartDate] = useState(getCurrentWeekMonday());
   const [endDate, setEndDate] = useState(today);
-
+  const [historyData, setHistoryData] = useState(null);
+const [historyRequests, setHistoryRequests] = useState([]);
+const [historyLoading, setHistoryLoading] = useState(false);
   const [me, setMe] = useState(null);
   const [myAttendanceList, setMyAttendanceList] = useState([]);
   const [myLeaveByDate, setMyLeaveByDate] = useState({});
@@ -551,6 +552,36 @@ const MyAttendance = () => {
   useEffect(() => {
     loadMyAttendance();
   }, [loadMyAttendance]);
+  useEffect(() => {
+  if (!historyData?.date) return;
+
+  const fetchHistory = async () => {
+    try {
+      setHistoryLoading(true);
+      setHistoryRequests([]);
+
+      const response = await api.get(
+        "/attendance/my-attendance-request-history",
+        {
+          params: {
+            attendanceDate: historyData.date,
+          },
+        }
+      );
+
+      setHistoryRequests(response.data.requests || []);
+    } catch (error) {
+      console.error("Attendance History Error:", error);
+      toast.error(
+        error.response?.data?.message || "Failed to load history"
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  fetchHistory();
+}, [historyData]);
 
   // =========================================
   // ROWS (one per date, latest first)
@@ -894,6 +925,7 @@ const MyAttendance = () => {
                       "Duration",
                       "Status",
                       "HR Attendance Request",
+                      "View RCO History",
                     ].map((heading) => (
                       <th
                         key={heading}
@@ -981,11 +1013,128 @@ const MyAttendance = () => {
                             RCO
                           </button>
                         </td>
+                        <td className={cell}>
+  <button
+    type="button"
+    onClick={() =>
+      setHistoryData({
+        date: row.dateKey,
+        employeeId: myEmpId,
+      })
+    }
+    className="inline-flex items-center justify-center rounded-lg border border-purple-200 bg-purple-50 px-3.5 py-1.5 text-xs font-bold text-purple-700 transition hover:border-purple-300 hover:bg-purple-100"
+  >
+    View History
+  </button>
+</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
+              {historyData && (
+  <div
+    className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/50 p-4"
+    onClick={(e) => {
+      if (e.target === e.currentTarget) {
+        setHistoryData(null);
+        setHistoryRequests([]);
+      }
+    }}
+  >
+    <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <div>
+          <h2 className="text-lg font-bold text-slate-800">
+            Attendance Request History
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Date: {formatDate(historyData.date)}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setHistoryData(null);
+            setHistoryRequests([]);
+          }}
+          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-red-500"
+        >
+          <X size={20} />
+        </button>
+      </div>
+
+      {/* Body */}
+      <div className="overflow-y-auto p-6">
+
+        {historyLoading ? (
+          <div className="py-12 text-center text-sm text-slate-500">
+            Loading attendance history...
+          </div>
+        ) : historyRequests.length === 0 ? (
+          <div className="py-12 text-center">
+            <p className="font-semibold text-slate-600">
+              No Request History Found
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              No attendance requests found for this date.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {historyRequests.map((item, index) => (
+              <div
+                key={item._id}
+                className="rounded-xl border border-slate-200 p-4"
+              >
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <span className="text-sm font-bold text-slate-700">
+                    Request #{historyRequests.length - index}
+                  </span>
+<span
+  className={`rounded-full px-3 py-1 text-xs font-bold ${
+    item.status === "Done" && item.isSubmitted
+      ? "bg-emerald-50 text-emerald-700"
+      : item.status === "Done"
+      ? "bg-blue-50 text-blue-700"
+      : "bg-amber-50 text-amber-700"
+  }`}
+>
+  {item.status === "Done"
+    ? item.isSubmitted
+      ? "HR Responded & Submitted"
+      : "HR Marked Done · Not Submitted"
+    : "Not Responded by HR"}
+</span>
+                </div>
+
+                <p className="whitespace-pre-wrap text-sm text-slate-700">
+                  {item.request}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Footer */}
+      <div className="flex justify-end border-t border-slate-200 px-6 py-4">
+        <button
+          type="button"
+          onClick={() => {
+            setHistoryData(null);
+            setHistoryRequests([]);
+          }}
+          className="rounded-lg bg-slate-800 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+)}
             </DualScrollTable>
           )}
         </div>

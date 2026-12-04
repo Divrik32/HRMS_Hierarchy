@@ -17,7 +17,7 @@ const profileChangeRequestSchema = new mongoose.Schema(
 
     requestType: {
       type: String,
-      enum: ["PROFILE_PICTURE", "DOCUMENT", "PASSWORD"],
+      enum: ["PROFILE_PICTURE", "DOCUMENT", "PASSWORD", "PROFILE_DETAILS",],
       required: true,
     },
 
