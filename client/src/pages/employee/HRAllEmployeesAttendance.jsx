@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "react-toastify";
 import api from "../../api/axios";
+import PeopleMultiSelect from "./PeopleMultiSelect"; // adjust path if you put it elsewhere
 
 // =========================================
 // DATE & TIME HELPERS
@@ -146,12 +147,6 @@ const getDuration = (checkIn, checkOut) => {
   return `${hours} hr ${String(minutes).padStart(2, "0")} min`;
 };
 
-const getEmployeeSearchText = (employee) =>
-  [employee?.name, employee?.empId, employee?.email]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-
 const getEmployeeName = (employee) => employee?.name || "Unknown employee";
 const getEmployeeId = (employee) => employee?.empId || "—";
 
@@ -205,9 +200,9 @@ const STATUS_OPTIONS = [
   "Late",
   "Planned Leave",
   "Unplanned Leave / Absent",
-  "Not Checked In",
-  "Sunday",
-  "Company Holiday",
+  // "Not Checked In",
+  // "Sunday",
+  // "Company Holiday",
 ];
 
 const getStatusChipClasses = (status) => {
@@ -228,6 +223,8 @@ const getStatusChipClasses = (status) => {
       return "bg-slate-100 text-slate-600";
   }
 };
+
+const getDisplayStatus = (status) => status === "Not Checked In" ? "" : status;
 
 // =========================================
 // EXCEL EXPORT HELPERS
@@ -599,7 +596,8 @@ const HRAllEmployeesAttendance = () => {
   );
   const [selectedYear, setSelectedYear] = useState(String(currentMonth.year));
 
-  const [employeeSearch, setEmployeeSearch] = useState("");
+  // People filter: empty array = everyone
+  const [selectedPeopleIds, setSelectedPeopleIds] = useState([]);
   const [statusFilter, setStatusFilter] = useState("all");
 
   // DATA
@@ -620,6 +618,39 @@ const HRAllEmployeesAttendance = () => {
   const [loading, setLoading] = useState(true);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editData, setEditData] = useState(null);
+
+  // =========================================
+  // PEOPLE OPTIONS (for the multi-select)
+  // =========================================
+
+  const peopleOptions = useMemo(() => {
+    const employees =
+      attendanceView === "single"
+        ? companyAttendance.map((record) => record.employee)
+        : companyAttendanceGroups.map((item) => item.employee);
+
+    const seen = new Map();
+
+    employees.forEach((employee) => {
+      const id = getEmployeeMongoId(employee);
+      if (!id || seen.has(id)) return;
+
+      seen.set(id, {
+        id,
+        name: employee?.name || "Unknown employee",
+        empId: employee?.empId || "",
+      });
+    });
+
+    return [...seen.values()];
+  }, [attendanceView, companyAttendance, companyAttendanceGroups]);
+
+  const isEmployeeSelected = useCallback(
+    (employee) =>
+      selectedPeopleIds.length === 0 ||
+      selectedPeopleIds.includes(getEmployeeMongoId(employee)),
+    [selectedPeopleIds]
+  );
 
   // =========================================
   // STATUS HELPERS
@@ -664,49 +695,42 @@ const getEmployeeDayStatus = useCallback(
   // LOAD APPROVED LEAVES (HR)
   // =========================================
 
-  const loadApprovedLeaves = useCallback(async () => {
-    try {
-      const response = await api.get("/leaves/all-employee-leaves");
-      const requests = response.data?.requests || [];
-      const leaveMap = {};
+const loadApprovedLeaves = useCallback(async () => {
+  try {
+    const response = await api.get("/leaves/all-employee-leaves");
+    const requests = response.data?.requests || [];
+    const leaveMap = {};
 
-      requests.forEach((request) => {
-        if (request?.status !== "Approved") return;
+    requests.forEach((request) => {
+      if (request?.status !== "Approved") return;
 
-        const employeeId = getEmployeeMongoId(request.employeeId);
-        if (!employeeId) return;
+      const employeeId = getEmployeeMongoId(request.employeeId);
+      if (!employeeId) return;
 
-        if (
-          Array.isArray(request.dailyBreakdown) &&
-          request.dailyBreakdown.length > 0
-        ) {
-          request.dailyBreakdown.forEach((day) => {
-            const dateKey = getAttendanceDateKey(day.date);
-            if (!dateKey) return;
+      // Read leave dates from the actual LeaveRequest schema
+      if (
+        Array.isArray(request.leaveDates) &&
+        request.leaveDates.length > 0
+      ) {
+        request.leaveDates.forEach((day) => {
+          const dateKey = getAttendanceDateKey(day.date);
+          if (!dateKey) return;
 
-            leaveMap[`${employeeId}_${dateKey}`] =
-              day.dayType || (Number(day.days) === 0.5 ? "Half Day" : "Full Day");
-          });
-          return;
-        }
-
-        getDateKeysBetween(
-          getAttendanceDateKey(request.startDate),
-          getAttendanceDateKey(request.endDate)
-        ).forEach((dateKey) => {
-          leaveMap[`${employeeId}_${dateKey}`] = "Full Day";
+          leaveMap[`${employeeId}_${dateKey}`] =
+            day.dayType || "Full Day";
         });
-      });
+      }
+    });
 
-      setApprovedLeaveDates(leaveMap);
-    } catch (error) {
-      setApprovedLeaveDates({});
-      toast.error(
-        error.response?.data?.message ||
-          "Failed to load approved employee leaves."
-      );
-    }
-  }, []);
+    setApprovedLeaveDates(leaveMap);
+  } catch (error) {
+    setApprovedLeaveDates({});
+    toast.error(
+      error.response?.data?.message ||
+        "Failed to load approved employee leaves."
+    );
+  }
+}, []);
 
   // =========================================
   // LOAD COMPANY ATTENDANCE
@@ -939,7 +963,7 @@ const getEmployeeDayStatus = useCallback(
   };
 
   // =========================================
-  // SINGLE DATE ROWS (search + status filter)
+  // SINGLE DATE ROWS (people + status filter)
   // =========================================
 
   const singleRows = useMemo(() => {
@@ -960,19 +984,12 @@ const getEmployeeDayStatus = useCallback(
   }, [attendanceView, companyAttendance, selectedDate, getEmployeeDayStatus]);
 
   const filteredSingleRows = useMemo(() => {
-    const searchText = employeeSearch.trim().toLowerCase();
-
     return singleRows.filter((row) => {
-      if (
-        searchText &&
-        !getEmployeeSearchText(row.employee).includes(searchText)
-      ) {
-        return false;
-      }
+      if (!isEmployeeSelected(row.employee)) return false;
 
       return statusFilter === "all" || row.status === statusFilter;
     });
-  }, [singleRows, employeeSearch, statusFilter]);
+  }, [singleRows, isEmployeeSelected, statusFilter]);
 
   // =========================================
   // MATRIX DATES / MONTH GROUPS
@@ -1007,18 +1024,11 @@ const getEmployeeDayStatus = useCallback(
     return groups;
   }, [matrixDates]);
 
-  // Employees for the matrix: search + status filter
+  // Employees for the matrix: people + status filter
   // (with a status selected, only employees having at least one matching day)
   const filteredMatrixEmployees = useMemo(() => {
-    const searchText = employeeSearch.trim().toLowerCase();
-
     return companyAttendanceGroups.filter((item) => {
-      if (
-        searchText &&
-        !getEmployeeSearchText(item.employee).includes(searchText)
-      ) {
-        return false;
-      }
+      if (!isEmployeeSelected(item.employee)) return false;
 
       if (statusFilter === "all") return true;
 
@@ -1040,14 +1050,14 @@ const getEmployeeDayStatus = useCallback(
     });
   }, [
     companyAttendanceGroups,
-    employeeSearch,
+    isEmployeeSelected,
     statusFilter,
     matrixDates,
     getEmployeeDayStatus,
   ]);
 
   // =========================================
-  // FILTERED SUMMARY (SEARCH + STATUS FILTER)
+  // FILTERED SUMMARY (PEOPLE + STATUS FILTER)
   // =========================================
 
   const displaySummary = useMemo(() => {
@@ -1408,7 +1418,7 @@ const getEmployeeDayStatus = useCallback(
 
       {isCompanyWide === true && (
         <section className="space-y-6">
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="space-y-5 border-b border-slate-200 p-5">
               {/* TABS */}
               <div className="grid grid-cols-1 gap-2 rounded-xl bg-slate-100 p-1 sm:grid-cols-3">
@@ -1552,30 +1562,14 @@ const getEmployeeDayStatus = useCallback(
                 </div>
               )}
 
-              {/* SEARCH + STATUS FILTER */}
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_260px]">
-                <div>
-                  <label
-                    htmlFor="hr-attendance-search"
-                    className="mb-1.5 block text-xs font-semibold text-slate-600"
-                  >
-                    Search Employee
-                  </label>
-                  <div className="relative">
-                    <UserRound
-                      size={18}
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                    <input
-                      id="hr-attendance-search"
-                      type="text"
-                      value={employeeSearch}
-                      onChange={(event) => setEmployeeSearch(event.target.value)}
-                      placeholder="Search by employee name, ID or email..."
-                      className="w-full rounded-lg border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                    />
-                  </div>
-                </div>
+              {/* PEOPLE + STATUS FILTER */}
+              <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-[1fr_260px]">
+                <PeopleMultiSelect
+                  inputId="hr-attendance-people"
+                  people={peopleOptions}
+                  selectedIds={selectedPeopleIds}
+                  onChange={setSelectedPeopleIds}
+                />
 
                 <div>
                   <label
@@ -1712,7 +1706,7 @@ const getEmployeeDayStatus = useCallback(
                   <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-10 text-center">
                     <Users size={32} className="mx-auto text-slate-300" />
                     <p className="mt-3 font-medium text-slate-700">
-                      {employeeSearch || statusFilter !== "all"
+                      {selectedPeopleIds.length > 0 || statusFilter !== "all"
                         ? "No matching employees found"
                         : "No attendance records found"}
                     </p>
@@ -1831,13 +1825,15 @@ const getEmployeeDayStatus = useCallback(
                                 )}
                               </td>
 
-                              <td className={cellClass}>
-                                <span
-                                  className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ${getStatusChipClasses(status)}`}
-                                >
-                                  {status}
-                                </span>
-                              </td>
+<td className={cellClass}>
+  {getDisplayStatus(status) && (
+    <span
+      className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ${getStatusChipClasses(status)}`}
+    >
+      {getDisplayStatus(status)}
+    </span>
+  )}
+</td>
                             </tr>
                           );
                         })}
@@ -1849,7 +1845,7 @@ const getEmployeeDayStatus = useCallback(
                 <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-10 text-center">
                   <Users size={32} className="mx-auto text-slate-300" />
                   <p className="mt-3 font-medium text-slate-700">
-                    {employeeSearch || statusFilter !== "all"
+                    {selectedPeopleIds.length > 0 || statusFilter !== "all"
                       ? "No matching employees found"
                       : "No employees found"}
                   </p>
@@ -2017,13 +2013,13 @@ const getEmployeeDayStatus = useCallback(
                                         <Pencil size={11} />
                                       </button>
                                     </div>
-
-                                    <div
-                                      className={`mx-auto rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-tight ${getStatusChipClasses(status)}`}
-                                    >
-                                      {status}
-                                    </div>
-
+{getDisplayStatus(status) && (
+  <div
+    className={`mx-auto rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-tight ${getStatusChipClasses(status)}`}
+  >
+    {getDisplayStatus(status)}
+  </div>
+)}
                                     {leaveType &&
                                       !isSunday(dateKey) &&
                                       !isCompanyHoliday(dateKey) &&
@@ -2048,7 +2044,7 @@ const getEmployeeDayStatus = useCallback(
             </div>
 
             {/* FOOTER */}
-            <div className="border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-500">
+            <div className="rounded-b-2xl border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-500">
               Showing{" "}
               <span className="font-semibold text-slate-700">
                 {attendanceView === "single"
@@ -2058,7 +2054,9 @@ const getEmployeeDayStatus = useCallback(
               employees
               {attendanceView !== "single" && ` across ${matrixDates.length} days`}
               {statusFilter !== "all" && ` with status "${statusFilter}"`}
-              {employeeSearch && " matching your search"}.
+              {selectedPeopleIds.length > 0 &&
+                ` (${selectedPeopleIds.length} selected)`}
+              .
             </div>
           </div>
 

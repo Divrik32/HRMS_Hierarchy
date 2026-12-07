@@ -402,12 +402,20 @@ const handleEndDay = () => {
     .join("")
     .toUpperCase()
     .slice(0, 2);
-  const isHR = ["hr", "head recruiter"].includes(getRoleName(employee));
-  const employeeRole = employee?.roleId?.roleName || "—";
-  const employeeId = employee?.empId || "—";
-  const department = employee?.departmentId?.departmentName || "—";
-  const joiningDate = employee?.joiningDate || "—";
-  const reportsTo = isHR ? "Super Admin": employee?.reportsTo || "—";
+const roleName = getRoleName(employee).trim().toLowerCase();
+
+const isHR = ["hr", "head recruiter"].includes(roleName);
+
+const employeeRole = employee?.roleId?.roleName || "—";
+const employeeId = employee?.empId || "—";
+const department = employee?.departmentId?.departmentName || "—";
+const joiningDate = employee?.joiningDate || "—";
+
+const reportsTo = isHR
+  ? "Super Admin"
+  : ["vp", "vice president"].includes(roleName)
+  ? "CEO"
+  : employee?.reportsTo || "—";
 
   return (
     <div className="rounded-2xl bg-[#348aaf] text-white px-6 py-5 flex flex-wrap items-center justify-between gap-4">

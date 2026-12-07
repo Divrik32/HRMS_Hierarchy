@@ -1369,10 +1369,15 @@ export const grantProjectAccess = async (req, res) => {
 
     const project = result.project;
 
-    const branchIds = await getRoleBranchIds(
-      assigner.companyId,
-      assigner.roleId
-    );
+const assignerRole = await Role.findById(assigner.roleId).select("roleName");
+
+const roleName = assignerRole?.roleName?.trim().toLowerCase();
+
+const isVP = ["vp", "vice president"].includes(roleName);
+
+const branchIds = isVP
+  ? []
+  : await getRoleBranchIds(assigner.companyId, assigner.roleId);
 
     const currentEmployeeId = String(
       getEmployeeId(assigner)
@@ -1390,12 +1395,12 @@ export const grantProjectAccess = async (req, res) => {
       });
     }
 
-    const invalidEmployees = targetEmployees.filter((employee) => {
-      return (
-        !branchIds.includes(String(employee.roleId)) ||
-        String(employee._id) === currentEmployeeId
-      );
-    });
+const invalidEmployees = targetEmployees.filter((employee) => {
+  return (
+    (!isVP && !branchIds.includes(String(employee.roleId))) ||
+    String(employee._id) === currentEmployeeId
+  );
+});
 
     if (invalidEmployees.length > 0) {
       return res.status(403).json({
@@ -1447,8 +1452,6 @@ export const grantProjectAccess = async (req, res) => {
     });
   }
 };
-
-
 
 // =====================================================
 // REVOKE PROJECT ACCESS — EMPLOYEE
@@ -2125,8 +2128,20 @@ export const getAssignableEmployees = async (req, res) => {
       });
     }
 
-    const isSuperAdmin = assigner?.role === "superadmin";
-    const isEmployee = assigner?.role === "employee";
+const isSuperAdmin = assigner?.role === "superadmin";
+const isEmployee = assigner?.role === "employee";
+
+let isVP = false;
+
+if (isEmployee && isValidId(assigner?.roleId)) {
+  const assignerRole = await Role.findById(assigner.roleId)
+    .select("roleName")
+    .lean();
+
+  const roleName = assignerRole?.roleName?.trim().toLowerCase();
+
+  isVP = ["vp", "vice president"].includes(roleName);
+}
 
     if (!isSuperAdmin && !isEmployee) {
       return res.status(403).json({
@@ -2178,20 +2193,22 @@ export const getAssignableEmployees = async (req, res) => {
       status: "active",
     };
 
-    if (isEmployee) {
-      // Get ALL descendant roles, including every hierarchy level.
-      const branchIds = await getRoleBranchIds(
-        assigner.companyId,
-        assigner.roleId
-      );
+if (isEmployee) {
+  const currentEmployeeId = String(getEmployeeId(assigner));
 
-      const currentEmployeeId = String(
-        getEmployeeId(assigner)
-      );
+  // VP can see employees from every role in the company.
+  if (!isVP) {
+    const branchIds = await getRoleBranchIds(
+      assigner.companyId,
+      assigner.roleId
+    );
 
-      employeeFilter.roleId = { $in: branchIds };
-      employeeFilter._id = { $ne: currentEmployeeId };
-    }
+    employeeFilter.roleId = { $in: branchIds };
+  }
+
+  // Exclude the assigner's own employee record.
+  employeeFilter._id = { $ne: currentEmployeeId };
+}
 
     const employees = await Employee.find(employeeFilter)
       .select("_id name empId email roleId departmentId")
@@ -2225,7 +2242,6 @@ export const getAssignableEmployees = async (req, res) => {
     });
   }
 };
-
 
 // =====================================================
 // GET ACTIVE PROJECTS BY COMPANY

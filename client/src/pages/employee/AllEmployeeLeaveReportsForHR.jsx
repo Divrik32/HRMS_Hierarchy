@@ -17,6 +17,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import api from "../../api/axios";
+import PeopleMultiSelect from "./PeopleMultiSelect"; // adjust path if you put it elsewhere
 
 // Change this only if your Express router is mounted at a different path.
 const LEAVE_API = "/leaves";
@@ -31,6 +32,21 @@ const SHORT_TYPE = {
   "Comp-Off": "Comp-Off",
   "Unpaid Leave": "Unpaid",
 };
+
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
 
 const toNumber = (value) => {
   const number = Number(value);
@@ -93,6 +109,48 @@ const getInitials = (name = "") =>
     .join("")
     .toUpperCase()
     .slice(0, 2);
+
+const getTodayDate = () =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+
+// "YYYY-MM-DD" key (leave dates are stored at UTC midnight)
+const getDateKey = (date) => {
+  if (!date) return "";
+  if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return "";
+
+  return parsed.toISOString().slice(0, 10);
+};
+
+const getMonthRange = (month, year) => {
+  const m = Number(month);
+  const y = Number(year);
+
+  if (!Number.isInteger(m) || !Number.isInteger(y) || m < 1 || m > 12) {
+    return null;
+  }
+
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const mm = String(m).padStart(2, "0");
+
+  return {
+    from: `${y}-${mm}-01`,
+    to: `${y}-${mm}-${String(lastDay).padStart(2, "0")}`,
+  };
+};
+
+const getEmployeeMongoId = (employee) => {
+  if (!employee) return "";
+  if (typeof employee === "string") return employee;
+  return employee._id || employee.id || "";
+};
 
 const getLeaveDates = (leave) =>
   Array.isArray(leave?.leaveDates)
@@ -911,7 +969,20 @@ const YearlyLeaveSummary = ({ summary, loading }) => {
    MAIN PAGE
 ===================================================== */
 
+const VIEW_TABS = [
+  { value: "all", label: "All Leaves" },
+  { value: "single", label: "Single Date" },
+  { value: "range", label: "Date Range" },
+  { value: "monthly", label: "Monthly" },
+];
+
+const filterInputClass =
+  "w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#2d7a9c] focus:ring-2 focus:ring-sky-100";
+
 const AllEmployeeLeaveReportsForHR = () => {
+  const today = getTodayDate();
+  const [currentYear] = useState(() => Number(getTodayDate().slice(0, 4)));
+
   const [requests, setRequests] = useState([]);
   const [summary, setSummary] = useState(null);
 
@@ -923,10 +994,88 @@ const AllEmployeeLeaveReportsForHR = () => {
   const [panel, setPanel] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
 
+  // FILTERS (default: every leave of every employee)
+  const [leaveView, setLeaveView] = useState("all");
+  const [selectedDate, setSelectedDate] = useState(today);
+  const [startDate, setStartDate] = useState(today);
+  const [endDate, setEndDate] = useState(today);
+  const [selectedMonth, setSelectedMonth] = useState(
+    String(Number(today.slice(5, 7))).padStart(2, "0")
+  );
+  const [selectedYear, setSelectedYear] = useState(String(currentYear));
+  const [selectedPeopleIds, setSelectedPeopleIds] = useState([]);
+
   const selectedLeave = useMemo(
     () => requests.find((req) => req._id === selectedId) || null,
     [requests, selectedId]
   );
+
+  // People options come from the employees who have leave requests
+  const peopleOptions = useMemo(() => {
+    const seen = new Map();
+
+    requests.forEach((req) => {
+      const employee = req.employeeId;
+      const id = getEmployeeMongoId(employee);
+      if (!id || seen.has(id)) return;
+
+      seen.set(id, {
+        id,
+        name: employee?.name || "Unknown Employee",
+        empId: employee?.empId || "",
+      });
+    });
+
+    return [...seen.values()];
+  }, [requests]);
+
+  // Active date window for the chosen view (null = no date filter)
+  const dateWindow = useMemo(() => {
+    if (leaveView === "single") {
+      return selectedDate ? { from: selectedDate, to: selectedDate } : null;
+    }
+
+    if (leaveView === "range") {
+      return startDate && endDate ? { from: startDate, to: endDate } : null;
+    }
+
+    if (leaveView === "monthly") {
+      return getMonthRange(selectedMonth, selectedYear);
+    }
+
+    return null;
+  }, [leaveView, selectedDate, startDate, endDate, selectedMonth, selectedYear]);
+
+  const filteredRequests = useMemo(() => {
+    return requests.filter((req) => {
+      if (
+        selectedPeopleIds.length > 0 &&
+        !selectedPeopleIds.includes(getEmployeeMongoId(req.employeeId))
+      ) {
+        return false;
+      }
+
+      if (!dateWindow) return true;
+
+      // A request matches when at least one of its leave days is in the window
+      return getLeaveDates(req).some((day) => {
+        const key = getDateKey(day.date);
+        return key && key >= dateWindow.from && key <= dateWindow.to;
+      });
+    });
+  }, [requests, selectedPeopleIds, dateWindow]);
+
+  const hasActiveFilters = leaveView !== "all" || selectedPeopleIds.length > 0;
+
+  const resetFilters = () => {
+    setLeaveView("all");
+    setSelectedPeopleIds([]);
+    setSelectedDate(today);
+    setStartDate(today);
+    setEndDate(today);
+    setSelectedMonth(String(Number(today.slice(5, 7))).padStart(2, "0"));
+    setSelectedYear(String(currentYear));
+  };
 
   // Fetch all employee leave requests.
   const fetchLeaveRequests = async (showLoader = false) => {
@@ -1101,6 +1250,166 @@ const AllEmployeeLeaveReportsForHR = () => {
         </p>
       </div>
 
+      {/* Filters */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="space-y-5">
+          {/* Tabs */}
+          <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 sm:grid-cols-4">
+            {VIEW_TABS.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setLeaveView(tab.value)}
+                className={`rounded-lg px-3 py-3 text-sm font-semibold transition ${
+                  leaveView === tab.value
+                    ? "bg-white text-[#2d7a9c] shadow-sm"
+                    : "text-slate-600 hover:bg-white/70"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Single date */}
+          {leaveView === "single" && (
+            <div className="max-w-xs">
+              <label
+                htmlFor="leave-single-date"
+                className="mb-1.5 block text-xs font-semibold text-slate-600"
+              >
+                Select Date
+              </label>
+              <input
+                id="leave-single-date"
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className={filterInputClass}
+              />
+            </div>
+          )}
+
+          {/* Date range */}
+          {leaveView === "range" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="leave-start-date"
+                  className="mb-1.5 block text-xs font-semibold text-slate-600"
+                >
+                  Start Date
+                </label>
+                <input
+                  id="leave-start-date"
+                  type="date"
+                  value={startDate}
+                  max={endDate || undefined}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className={filterInputClass}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="leave-end-date"
+                  className="mb-1.5 block text-xs font-semibold text-slate-600"
+                >
+                  End Date
+                </label>
+                <input
+                  id="leave-end-date"
+                  type="date"
+                  value={endDate}
+                  min={startDate || undefined}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className={filterInputClass}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Monthly */}
+          {leaveView === "monthly" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="leave-month"
+                  className="mb-1.5 block text-xs font-semibold text-slate-600"
+                >
+                  Select Month
+                </label>
+                <select
+                  id="leave-month"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  className={filterInputClass}
+                >
+                  {MONTH_NAMES.map((month, index) => (
+                    <option
+                      key={month}
+                      value={String(index + 1).padStart(2, "0")}
+                    >
+                      {month}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="leave-year"
+                  className="mb-1.5 block text-xs font-semibold text-slate-600"
+                >
+                  Select Year
+                </label>
+                <input
+                  id="leave-year"
+                  type="number"
+                  min="2000"
+                  max={currentYear + 1}
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(e.target.value)}
+                  className={filterInputClass}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* People */}
+          <PeopleMultiSelect
+            inputId="leave-people"
+            people={peopleOptions}
+            selectedIds={selectedPeopleIds}
+            onChange={setSelectedPeopleIds}
+          />
+
+          {/* Result line */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
+            <p>
+              Showing{" "}
+              <span className="font-semibold text-slate-700">
+                {filteredRequests.length}
+              </span>{" "}
+              of {requests.length} leave request(s)
+              {leaveView === "all" && selectedPeopleIds.length === 0
+                ? " (all employees, all dates)"
+                : ""}
+            </p>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-600 transition hover:bg-slate-50"
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
       <div className="grid min-w-0 gap-5 lg:grid-cols-[1.45fr_1fr]">
         {/* Leave requests */}
         <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -1128,13 +1437,15 @@ const AllEmployeeLeaveReportsForHR = () => {
               <RefreshCw size={17} className="animate-spin" />
               Loading leave requests...
             </div>
-          ) : requests.length === 0 ? (
+          ) : filteredRequests.length === 0 ? (
             <p className="py-10 text-center text-sm text-slate-400">
-              No leave requests.
+              {requests.length === 0
+                ? "No leave requests."
+                : "No leave requests match the selected filters."}
             </p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {requests.map((req) => {
+              {filteredRequests.map((req) => {
                 const employee = req.employeeId || {};
 
                 return (

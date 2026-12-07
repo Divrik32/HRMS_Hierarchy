@@ -4,7 +4,7 @@ import {
   FolderKanban, RefreshCw, Layers3, Building2, Plus, Pencil, Trash2,
   RotateCcw, Archive, Users, UserPlus, UserMinus, CheckCircle2, Clock3,
   Search, X, Save, BriefcaseBusiness, ClipboardList, ChevronDown,
-  ChevronUp, Settings2,
+  ChevronUp,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import api from "../../api/axios";
@@ -16,6 +16,18 @@ import { getEmployeeProfile, verifyEmployeeRoute } from "./employeeApi";
 
 const MY_STATUSES = ["Assigned", "In Progress", "Completed"];
 const BRAND = "#2d7f6b";
+
+// Project Modules section (right column, Project Info-r niche) dekhate chaile true koro.
+// true korle right column e 3 ti row hobe: Project Info -> Team Members -> Project Modules
+// Code ta delete kora hoyni, shudhu hide kora ache.
+const SHOW_PROJECT_MODULES = false;
+
+// true hole "Grant Project Access" a shudhu nijer hierarchy-r niche-r employees dekhabe.
+// false hole company-r sob role + sob employee dekhabe.
+const RESTRICT_GRANT_TO_HIERARCHY = false;
+
+// Je roles gulo project access manage korte parbe
+const ACCESS_MANAGER_ROLES = ["vice president", "project manager", "team lead"];
 
 const STATUS_COLORS = {
   "Not Assigned": "#cbd5e1",
@@ -494,6 +506,8 @@ const EmployeeProjects = () => {
   const [showAccessPanel, setShowAccessPanel] = useState(false);
   const [selectedGrantEmployeeIds, setSelectedGrantEmployeeIds] = useState([]);
   const [grantSearch, setGrantSearch] = useState("");
+  // Role dropdowns (Grant Project Access)
+  const [openRoles, setOpenRoles] = useState({});
 
   // --------------------------------------------------
   // PERMISSIONS
@@ -780,6 +794,10 @@ const EmployeeProjects = () => {
       setGrantedEmployees([]);
       setRoleAccessData([]);
     }
+    // Project change hole selection reset
+    setSelectedGrantEmployeeIds([]);
+    setGrantSearch("");
+    setOpenRoles({});
   }, [selectedId, loadProjectDetails, loadProjectEmployees]);
 
   useEffect(() => {
@@ -1218,53 +1236,72 @@ const EmployeeProjects = () => {
   };
 
   // --------------------------------------------------
-  // PROJECT EMPLOYEE ACCESS
+  // PROJECT EMPLOYEE ACCESS (GRANT / REVOKE)
   // --------------------------------------------------
 
-  const grantProjectAccess = async () => {
-    if (!selectedProject?._id && !selectedId) {
+  // ids = array of employee ids. busyKey = loading indicator key.
+  const grantAccessTo = async (ids, busyKey = "grant-access") => {
+    const projectId = selectedId || getId(selectedProject);
+
+    if (!projectId) {
       toast.error("Please select a project.");
       return;
     }
 
-    if (selectedGrantEmployeeIds.length === 0) {
+    if (!ids || ids.length === 0) {
       toast.error("Please select at least one employee.");
       return;
     }
 
-    const projectId = selectedId || getId(selectedProject);
-
-    setBusy("grant-access");
+    setBusy(busyKey);
 
     try {
-      const response = await api.post(
-        `/projects/${projectId}/access`,
-        { employeeIds: selectedGrantEmployeeIds },
-        { withCredentials: true }
+      const results = await Promise.allSettled(
+        ids.map((id) =>
+          api.post(
+            `/projects/${projectId}/access`,
+            { employeeId: id },
+            { withCredentials: true }
+          )
+        )
       );
 
-      toast.success(
-        response.data.message || "Project access granted successfully."
-      );
+      const failed = results.filter((result) => result.status === "rejected");
+      const succeeded = results.length - failed.length;
 
-      setSelectedGrantEmployeeIds([]);
-      setGrantSearch("");
-
-      await loadProjectDetails(projectId);
-
-      // Existing access list refresh
-      if (typeof loadProjectRoleAccess === "function") {
-        // eslint-disable-next-line no-undef
-        await loadProjectRoleAccess(projectId);
+      if (succeeded > 0) {
+        toast.success(
+          succeeded === 1
+            ? "Project access granted successfully."
+            : `Project access granted to ${succeeded} employees.`
+        );
       }
-    } catch (error) {
-      toast.error(
-        error.response?.data?.message || "Failed to grant project access."
+
+      if (failed.length > 0) {
+        const firstMessage =
+          failed[0].reason?.response?.data?.message ||
+          "Some employees could not be granted access.";
+        toast.error(
+          failed.length === results.length
+            ? firstMessage
+            : `${failed.length} employee(s) failed: ${firstMessage}`
+        );
+      }
+
+      setSelectedGrantEmployeeIds((previous) =>
+        previous.filter((id) => !ids.includes(id))
       );
+
+      await Promise.all([
+        loadProjectDetails(projectId),
+        loadProjectEmployees(projectId),
+      ]);
     } finally {
       setBusy("");
     }
   };
+
+  const grantProjectAccess = () => grantAccessTo(selectedGrantEmployeeIds);
 
   const revokeProjectAccess = async (targetEmployee) => {
     const targetId = getId(targetEmployee);
@@ -1319,6 +1356,10 @@ const EmployeeProjects = () => {
 
       return [...new Set([...previous, ...employeeIds])];
     });
+  };
+
+  const toggleRoleOpen = (roleId) => {
+    setOpenRoles((previous) => ({ ...previous, [roleId]: !previous[roleId] }));
   };
 
   // --------------------------------------------------
@@ -1426,45 +1467,40 @@ const EmployeeProjects = () => {
   const completedAssignments = projectAssignmentCounts.Completed;
   const inProgressAssignments = projectAssignmentCounts["In Progress"];
 
- const teamMembers = useMemo(() => {
-  const fromAccess = (selectedProject?.employeeAccess || [])
-    .filter((item) => item && typeof item === "object")
-    .map((item) => item.employee || item);
+  // Project-e jader access ache (unique)
+  const teamMembers = useMemo(() => {
+    const fromAccess = (selectedProject?.employeeAccess || [])
+      .filter((item) => item && typeof item === "object")
+      .map((item) => item.employee || item);
 
-  const source = fromAccess.length
-    ? fromAccess
-    : grantedEmployees.map((item) => item.employee || item);
+    const source = fromAccess.length
+      ? fromAccess
+      : grantedEmployees.map((item) => item.employee || item);
 
-  // Same employee যেন একবারই থাকে
-  return [
-    ...new Map(
-      source
-        .filter((person) => getId(person))
-        .map((person) => [String(getId(person)), person])
-    ).values(),
-  ];
-}, [selectedProject, grantedEmployees]);
-
-  const groupedTeamMembers = useMemo(() => {
-  return teamMembers.reduce((groups, person) => {
-    const role = getRoleName(person) || "Other";
-
-    if (!groups[role]) {
-      groups[role] = [];
-    }
-
-    groups[role].push(person);
-
-    return groups;
-  }, {});
-}, [teamMembers]);
+    return [
+      ...new Map(
+        source
+          .filter((person) => getId(person))
+          .map((person) => [String(getId(person)), person])
+      ).values(),
+    ];
+  }, [selectedProject, grantedEmployees]);
 
   const projectAccessIds = new Set(
     (selectedProject?.employeeAccess || []).map(getId)
   );
 
+  // Access thakle teamMembers-eo ache, tai dutoi merge kore nichchi
+  const hasAccess = (person) => {
+    const id = getId(person);
+    return (
+      projectAccessIds.has(id) ||
+      teamMembers.some((member) => getId(member) === id)
+    );
+  };
+
   const employeesWithoutAccess = grantableHierarchyEmployees.filter(
-    (person) => !projectAccessIds.has(getId(person))
+    (person) => !hasAccess(person)
   );
 
   if (loading) {
@@ -1480,13 +1516,55 @@ const EmployeeProjects = () => {
 
   const isOwner = canManageProject(selectedProject);
 
+  // --------------------------------------------------
+  // TEAM MEMBERS + ACCESS (derived, no hooks below the early return)
+  // --------------------------------------------------
+
+  const canManageAccess =
+    ACCESS_MANAGER_ROLES.includes(roleName) &&
+    (isOwner || hasAccess(employee));
+
+  const grantPool = RESTRICT_GRANT_TO_HIERARCHY
+    ? grantableHierarchyEmployees
+    : companyEmployees;
+
+  const grantPoolIds = new Set(grantPool.map(getId));
+
+  // Manager-ra sob employee dekhbe (green/red). Baki-ra shudhu access thaka-der.
+  const teamPool = canManageAccess
+    ? [
+        ...new Map(
+          [...companyEmployees, ...teamMembers]
+            .filter((person) => getId(person))
+            .map((person) => [String(getId(person)), person])
+        ).values(),
+      ]
+    : teamMembers;
+
+  const roleOrder = new Map(
+    companyRoles.map((role, index) => [normalizeText(role.roleName), index])
+  );
+
+  const teamGroups = Object.entries(
+    teamPool.reduce((groups, person) => {
+      const role = getRoleName(person) || "Other";
+      if (!groups[role]) groups[role] = [];
+      groups[role].push(person);
+      return groups;
+    }, {})
+  ).sort(
+    ([a], [b]) =>
+      (roleOrder.has(normalizeText(a)) ? roleOrder.get(normalizeText(a)) : 999) -
+      (roleOrder.has(normalizeText(b)) ? roleOrder.get(normalizeText(b)) : 999)
+  );
+
   // ==================================================
   // RENDER
   // ==================================================
 
   return (
     <div className="min-h-screen bg-white p-4 text-slate-800 md:p-6 lg:p-8">
-      <div className="mx-auto max-w-[1600px]">
+      <div className="mx-auto max-w-[1480px]">
         {/* ================= HEADER ================= */}
 
         <div className="flex flex-wrap items-center justify-between gap-4 pb-5">
@@ -1568,99 +1646,346 @@ const EmployeeProjects = () => {
         ============================================== */}
 
         {activeTab === "projects" && (
-          <div className="mt-6 grid items-start gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
-            {/* ---------- PROJECT LIST (LEFT) ---------- */}
+          <div className="mt-6 grid items-start gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
+            {/* ==========================================
+                LEFT COLUMN (narrow)
+                Projects  →  Progress  →  Grant Project Access
+            ========================================== */}
 
-            <Card
-              title="Projects"
-              action={
-                <span className="rounded-full bg-[#e8f3f0] px-2.5 py-0.5 text-xs font-semibold text-[#2d7f6b]">
-                  {projects.length}
-                </span>
-              }
-            >
-              <div className="relative">
-                <Search
-                  size={16}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search projects..."
-                  className={`${inputClass} pl-10`}
-                />
-              </div>
+            <div className="min-w-0 space-y-5">
+              {/* ---------- PROJECT LIST ---------- */}
 
-              <div className="mt-3 max-h-[640px] space-y-1.5 overflow-y-auto">
-                {filteredProjects.map((project) => {
-                  const isSelected = getId(project) === selectedId;
-                  const owner = canManageProject(project);
+              <Card
+                title="Projects"
+                action={
+                  <span className="rounded-full bg-[#e8f3f0] px-2.5 py-0.5 text-xs font-semibold text-[#2d7f6b]">
+                    {projects.length}
+                  </span>
+                }
+              >
+                <div className="relative">
+                  <Search
+                    size={16}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search projects..."
+                    className={`${inputClass} pl-10`}
+                  />
+                </div>
 
-                  return (
-                    <button
-                      type="button"
-                      key={project._id}
-                      onClick={() => setSelectedId(getId(project))}
-                      className={`flex w-full items-center gap-3 rounded-xl border p-3 text-left transition ${
-                        isSelected
-                          ? "border-[#2d7f6b]/40 bg-[#e8f3f0]/70"
-                          : "border-transparent hover:bg-slate-50"
-                      }`}
-                    >
-                      <Avatar
-                        text={project.projectName}
-                        size="h-9 w-9"
-                        rounded="rounded-lg"
+                <div className="mt-3 max-h-[640px] space-y-1.5 overflow-y-auto">
+                  {filteredProjects.map((project) => {
+                    const isSelected = getId(project) === selectedId;
+                    const owner = canManageProject(project);
+
+                    return (
+                      <button
+                        type="button"
+                        key={project._id}
+                        onClick={() => setSelectedId(getId(project))}
+                        className={`flex w-full items-center gap-3 rounded-xl border p-3 text-left transition ${
+                          isSelected
+                            ? "border-[#2d7f6b]/40 bg-[#e8f3f0]/70"
+                            : "border-transparent hover:bg-slate-50"
+                        }`}
+                      >
+                        <Avatar
+                          text={project.projectName}
+                          size="h-9 w-9"
+                          rounded="rounded-lg"
+                        />
+
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-slate-900">
+                            {project.projectName}
+                          </span>
+                          <span className="block truncate text-xs text-slate-500">
+                            {project.clientName || "No client specified"}
+                          </span>
+                        </span>
+
+                        <span className="flex shrink-0 flex-col items-end gap-1">
+                          {owner && (
+                            <span className="rounded-md bg-[#e8f3f0] px-1.5 py-0.5 text-[10px] font-bold text-[#2d7f6b]">
+                              OWNER
+                            </span>
+                          )}
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              project.status === "inactive"
+                                ? "bg-slate-300"
+                                : "bg-[#2d7f6b]"
+                            }`}
+                            title={project.status || "active"}
+                          />
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {filteredProjects.length === 0 && (
+                    <div className="px-4 py-10 text-center">
+                      <FolderKanban
+                        size={30}
+                        className="mx-auto text-slate-300"
+                      />
+                      <p className="mt-3 text-sm font-semibold text-slate-600">
+                        No projects found
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Create a project or try another search.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </Card>
+
+              {selectedId && (
+                <>
+                  {/* ---------- PROGRESS ---------- */}
+
+                  <Card title="Progress">
+                    <div className="flex flex-wrap items-center justify-center gap-6 sm:justify-start">
+                      <DonutChart
+                        value={toPercent(
+                          completedAssignments,
+                          totalModuleAssignments
+                        )}
                       />
 
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-slate-900">
-                          {project.projectName}
-                        </span>
-                        <span className="block truncate text-xs text-slate-500">
-                          {project.clientName || "No client specified"}
-                        </span>
-                      </span>
-
-                      <span className="flex shrink-0 flex-col items-end gap-1">
-                        {owner && (
-                          <span className="rounded-md bg-[#e8f3f0] px-1.5 py-0.5 text-[10px] font-bold text-[#2d7f6b]">
-                            OWNER
-                          </span>
-                        )}
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            project.status === "inactive"
-                              ? "bg-slate-300"
-                              : "bg-[#2d7f6b]"
-                          }`}
-                          title={project.status || "active"}
+                      <div className="w-full max-w-xs flex-1">
+                        <Legend
+                          items={legendFromCounts(projectAssignmentCounts)}
                         />
-                      </span>
-                    </button>
-                  );
-                })}
+                      </div>
+                    </div>
+                  </Card>
 
-                {filteredProjects.length === 0 && (
-                  <div className="px-4 py-10 text-center">
-                    <FolderKanban
-                      size={30}
-                      className="mx-auto text-slate-300"
-                    />
-                    <p className="mt-3 text-sm font-semibold text-slate-600">
-                      No projects found
-                    </p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Create a project or try another search.
-                    </p>
-                  </div>
-                )}
-              </div>
-            </Card>
+                  {/* ---------- GRANT PROJECT ACCESS (role dropdowns) ---------- */}
 
-            {/* ---------- SELECTED PROJECT (RIGHT) ---------- */}
+                  {canManageAccess && (
+                    <div className="rounded-2xl border border-dashed border-[#2d7f6b]/40 bg-[#e8f3f0]/30 p-4">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <UserPlus size={17} className="text-[#2d7f6b]" />
+                          <h4 className="text-sm font-semibold text-slate-800">
+                            Grant Project Access
+                          </h4>
+                        </div>
+
+                        <span className="rounded-full bg-[#e8f3f0] px-3 py-1 text-xs font-semibold text-[#2d7f6b]">
+                          {selectedGrantEmployeeIds.length} Selected
+                        </span>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={grantSearch}
+                        onChange={(event) => setGrantSearch(event.target.value)}
+                        placeholder="Search employee..."
+                        className={`${inputClass} mb-3`}
+                      />
+
+                      <div className="max-h-[480px] space-y-2 overflow-y-auto">
+                        {companyRoles.map((role) => {
+                          const roleId = getRoleId(role);
+                          const query = grantSearch.trim().toLowerCase();
+
+                          const roleEmployees = grantPool.filter((person) => {
+                            if (getEmployeeRoleId(person) !== roleId) {
+                              return false;
+                            }
+
+                            if (!query) return true;
+
+                            return (
+                              getEmployeeName(person)
+                                .toLowerCase()
+                                .includes(query) ||
+                              getEmployeeCode(person)
+                                .toLowerCase()
+                                .includes(query)
+                            );
+                          });
+
+                          if (roleEmployees.length === 0) return null;
+
+                          // Search korle automatic open hoye jabe
+                          const isOpen =
+                            Boolean(openRoles[roleId]) || Boolean(query);
+
+                          const selectableIds = roleEmployees
+                            .filter((person) => !hasAccess(person))
+                            .map(getId);
+
+                          const selectedInRole = selectableIds.filter((id) =>
+                            selectedGrantEmployeeIds.includes(id)
+                          ).length;
+
+                          const allSelected =
+                            selectableIds.length > 0 &&
+                            selectedInRole === selectableIds.length;
+
+                          return (
+                            <div
+                              key={roleId}
+                              className="overflow-hidden rounded-xl border border-slate-200 bg-white"
+                            >
+                              {/* ROLE HEADER (dropdown toggle) */}
+
+                              <div className="flex items-center gap-2 bg-slate-50 pr-3">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRoleOpen(roleId)}
+                                  className="flex min-w-0 flex-1 items-center gap-2 p-3 text-left"
+                                >
+                                  {isOpen ? (
+                                    <ChevronUp
+                                      size={16}
+                                      className="shrink-0 text-slate-400"
+                                    />
+                                  ) : (
+                                    <ChevronDown
+                                      size={16}
+                                      className="shrink-0 text-slate-400"
+                                    />
+                                  )}
+
+                                  <span className="min-w-0">
+                                    <span className="block truncate text-sm font-semibold text-slate-800">
+                                      {role.roleName || "Unnamed Role"}
+                                    </span>
+                                    <span className="block text-xs text-slate-500">
+                                      {roleEmployees.length}{" "}
+                                      {roleEmployees.length === 1
+                                        ? "employee"
+                                        : "employees"}
+                                      {selectedInRole > 0 &&
+                                        ` · ${selectedInRole} selected`}
+                                    </span>
+                                  </span>
+                                </button>
+
+                                {selectableIds.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      toggleAllGrantEmployees(selectableIds)
+                                    }
+                                    className="shrink-0 text-xs font-semibold text-[#2d7f6b]"
+                                  >
+                                    {allSelected ? "Deselect All" : "Select All"}
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* ROLE EMPLOYEES */}
+
+                              {isOpen && (
+                                <div className="divide-y divide-slate-100 border-t border-slate-100">
+                                  {roleEmployees.map((person) => {
+                                    const personId = getId(person);
+                                    const alreadyHasAccess = hasAccess(person);
+
+                                    return (
+                                      <label
+                                        key={personId}
+                                        className={`flex items-center gap-3 p-3 ${
+                                          alreadyHasAccess
+                                            ? "cursor-not-allowed bg-slate-50/60"
+                                            : "cursor-pointer hover:bg-slate-50"
+                                        }`}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={
+                                            alreadyHasAccess ||
+                                            selectedGrantEmployeeIds.includes(
+                                              personId
+                                            )
+                                          }
+                                          disabled={alreadyHasAccess}
+                                          onChange={() =>
+                                            toggleGrantEmployee(personId)
+                                          }
+                                          className="h-4 w-4 accent-[#2d7f6b]"
+                                        />
+
+                                        <Avatar
+                                          text={getEmployeeName(person)}
+                                          size="h-8 w-8"
+                                        />
+
+                                        <div className="min-w-0 flex-1">
+                                          <p className="truncate text-sm font-medium text-slate-800">
+                                            {getEmployeeName(person)}
+                                          </p>
+                                          <p className="truncate text-xs text-slate-500">
+                                            {getEmployeeCode(person)}
+                                          </p>
+                                        </div>
+
+                                        {alreadyHasAccess && (
+                                          <span className="shrink-0 rounded-full bg-[#e8f3f0] px-2 py-0.5 text-[10px] font-semibold text-[#2d7f6b]">
+                                            Has access
+                                          </span>
+                                        )}
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {companyRoles.length === 0 && (
+                          <p className="py-5 text-center text-sm text-slate-500">
+                            No company roles available.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#2d7f6b]/15 pt-3">
+                        <p className="text-xs text-slate-600">
+                          {selectedGrantEmployeeIds.length} employee(s) selected
+                        </p>
+
+                        <button
+                          type="button"
+                          onClick={grantProjectAccess}
+                          disabled={
+                            selectedGrantEmployeeIds.length === 0 ||
+                            busy === "grant-access"
+                          }
+                          className={buttonPrimary}
+                        >
+                          {busy === "grant-access" ? (
+                            <RefreshCw size={14} className="animate-spin" />
+                          ) : (
+                            <UserPlus size={14} />
+                          )}
+                          {busy === "grant-access"
+                            ? "Granting Access..."
+                            : "Grant Access"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* ==========================================
+                RIGHT COLUMN: SELECTED PROJECT
+                Row 1: Project Info
+                Row 2: Team Members (role-wise grid, green/red)
+                Row 3: Project Modules (only if SHOW_PROJECT_MODULES = true)
+            ========================================== */}
 
             <section className="min-w-0">
               {!selectedId ? (
@@ -1687,18 +2012,9 @@ const EmployeeProjects = () => {
                   Loading project details...
                 </div>
               ) : (
-                <div
-                  className={`grid items-start gap-5 ${
-                    isVicePresident
-                      ? "2xl:grid-cols-[minmax(0,1fr)_340px]"
-                      : ""
-                  }`}
-                >
-                  {/* ========== MAIN COLUMN ========== */}
-                  {/* About + Project Info  →  Progress  →  Team Members */}
-
+                <div className="grid items-start gap-5">
                   <div className="min-w-0 space-y-5">
-                    {/* ABOUT PROJECT + PROJECT INFO (merged) */}
+                    {/* ---------- ROW 1: ABOUT PROJECT + PROJECT INFO ---------- */}
 
                     <Card
                       title={selectedProject?.projectName || "Project"}
@@ -1754,7 +2070,7 @@ const EmployeeProjects = () => {
                           Project Info
                         </h3>
 
-                        <div className={`grid gap-x-10 ${isVicePresident ? "grid-cols-1 min-[1900px]:grid-cols-2" : "sm:grid-cols-2"}`}>
+                        <div className="grid gap-x-10 sm:grid-cols-2">
                           <InfoRow label="Project Status">
                             <ProjectStatusPill
                               status={selectedProject?.status}
@@ -1790,808 +2106,606 @@ const EmployeeProjects = () => {
                       </div>
                     </Card>
 
-                    {/* PROGRESS */}
+                    {/* ---------- ROW 2: TEAM MEMBERS (role-wise grid) ---------- */}
 
-                    <Card title="Progress">
-                      <div className="flex flex-wrap items-center justify-center gap-8 sm:justify-start">
-                        <DonutChart
-                          value={toPercent(
-                            completedAssignments,
-                            totalModuleAssignments
+                    <Card
+                      title="Team Members"
+                      action={
+                        <div className="flex flex-wrap items-center gap-3">
+                          {canManageAccess && (
+                            <span className="inline-flex items-center gap-3 text-[11px] text-slate-500">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                                Has access
+                              </span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="h-2.5 w-2.5 rounded-full bg-red-400" />
+                                No access
+                              </span>
+                            </span>
                           )}
-                        />
 
-                        <div className="w-full max-w-xs flex-1">
-                          <Legend
-                            items={legendFromCounts(projectAssignmentCounts)}
-                          />
+                          <span className="rounded-full bg-[#e8f3f0] px-2.5 py-0.5 text-xs font-semibold text-[#2d7f6b]">
+                            {teamMembers.length} with access
+                          </span>
                         </div>
-                      </div>
-                    </Card>
+                      }
+                    >
+                      {employeesLoading && teamPool.length === 0 ? (
+                        <p className="text-sm text-slate-500">
+                          Loading employees...
+                        </p>
+                      ) : (
+                        <div className="grid items-start gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                          {teamGroups.map(([groupRole, people]) => {
+                            const withAccess = people.filter(hasAccess).length;
 
-                    {/* TEAM MEMBERS + ACCESS */}
+                            return (
+                              <div
+                                key={groupRole}
+                                className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/50 p-3"
+                              >
+                                {/* ROLE HEADER */}
 
-<Card
-  title="Team Members"
-  action={
-    ["vice president", "project manager","team lead"].includes(roleName) && (
-      <CardAction
-        icon={Settings2}
-        onClick={() =>
-          setShowAccessPanel((previous) => !previous)
-        }
-      >
-        {showAccessPanel ? "Hide access" : "Manage access"}
-      </CardAction>
-    )
-  }
->
-                      {employeesLoading && teamMembers.length === 0 ? (
-  <p className="text-sm text-slate-500">
-    Loading employees...
-  </p>
-) : (
-  <div className="space-y-5">
-    {Object.entries(groupedTeamMembers).map(
-      ([roleName, employees]) => (
-        <div key={roleName}>
-          {/* ROLE HEADING */}
+                                <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                                  <h3 className="min-w-0 truncate text-sm font-bold text-slate-800">
+                                    {groupRole}
+                                  </h3>
 
-          <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
-            <h3 className="text-sm font-bold text-slate-800">
-              {roleName}
-            </h3>
-
-            <span className="rounded-full bg-[#e8f3f0] px-2.5 py-1 text-xs font-semibold text-[#2d7f6b]">
-              {employees.length}{" "}
-              {employees.length === 1 ? "Employee" : "Employees"}
-            </span>
-          </div>
-
-          {/* ROLE EMPLOYEES */}
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            {employees.map((person) => (
-              <div
-                key={getId(person)}
-                className="flex items-center gap-3 rounded-xl border border-slate-200 p-3"
-              >
-                <Avatar text={getEmployeeName(person)} />
-
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-slate-900">
-                    {getEmployeeName(person)}
-                  </p>
-
-                  <p className="truncate text-xs text-slate-500">
-                    {[
-                      getEmployeeCode(person),
-                      getDepartmentName(person),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") ||
-                      person.email ||
-                      ""}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )
-    )}
-
-    {teamMembers.length === 0 && !isOwner && (
-      <p className="text-sm text-slate-500">
-        No team members to show.
-      </p>
-    )}
-  </div>
-)}
-
-                      {/* MANAGE ACCESS PANEL */}
-
-                      {showAccessPanel && (
-                        <div className="mt-5 space-y-5 border-t border-slate-100 pt-5">
-                          {!isOwner && !projectAccessIds.has(employeeId) ? (
-                            <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
-                              Only the employee who created this project can
-                              manage project access from this page.
-                            </p>
-                          ) : (
-                            <>
-                              <div className="rounded-xl border border-dashed border-[#2d7f6b]/40 bg-[#e8f3f0]/30 p-4">
-                                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                                  <div>
-                                    <div className="flex items-center gap-2">
-                                      <UserPlus
-                                        size={17}
-                                        className="text-[#2d7f6b]"
-                                      />
-                                      <h4 className="text-sm font-semibold text-slate-800">
-                                        Grant Project Access
-                                      </h4>
-                                    </div>
-                                    <p className="mt-1 text-xs text-slate-500">
-                                      Select multiple employees under your
-                                      hierarchy.
-                                    </p>
-                                  </div>
-
-                                  <span className="rounded-full bg-[#e8f3f0] px-3 py-1 text-xs font-semibold text-[#2d7f6b]">
-                                    {selectedGrantEmployeeIds.length} Selected
+                                  <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">
+                                    {withAccess}/{people.length} access
                                   </span>
                                 </div>
 
-                                <input
-                                  type="text"
-                                  value={grantSearch}
-                                  onChange={(event) =>
-                                    setGrantSearch(event.target.value)
-                                  }
-                                  placeholder="Search employee..."
-                                  className={`${inputClass} mb-3`}
-                                />
+                                {/* EMPLOYEES UNDER THIS ROLE */}
 
-                                <div className="max-h-80 space-y-3 overflow-y-auto">
-                                  {companyRoles.map((role) => {
-                                    const roleId = getRoleId(role);
-
-                                    const roleEmployees =
-                                      grantableHierarchyEmployees.filter(
-                                        (person) => {
-                                          const employeeRoleId =
-                                            getEmployeeRoleId(person);
-                                          const alreadyHasAccess =
-                                            projectAccessIds.has(getId(person));
-                                          const query = grantSearch
-                                            .trim()
-                                            .toLowerCase();
-                                          const matchesSearch =
-                                            !query ||
-                                            getEmployeeName(person)
-                                              .toLowerCase()
-                                              .includes(query) ||
-                                            getEmployeeCode(person)
-                                              .toLowerCase()
-                                              .includes(query);
-
-                                          return (
-                                            String(employeeRoleId) ===
-                                              String(roleId) &&
-                                            !alreadyHasAccess &&
-                                            matchesSearch
-                                          );
-                                        }
-                                      );
-
-                                    if (roleEmployees.length === 0) return null;
-
-                                    const roleEmployeeIds =
-                                      roleEmployees.map(getId);
-
-                                    const allSelected = roleEmployeeIds.every(
-                                      (id) =>
-                                        selectedGrantEmployeeIds.includes(id)
-                                    );
+                                <div className="space-y-2">
+                                  {people.map((person) => {
+                                    const personId = getId(person);
+                                    const access = hasAccess(person);
+                                    const isMe = personId === employeeId;
+                                    const canGrantThis =
+                                      grantPoolIds.has(personId);
 
                                     return (
                                       <div
-                                        key={roleId}
-                                        className="overflow-hidden rounded-xl border border-slate-200 bg-white"
+                                        key={personId}
+                                        className={`flex items-center gap-3 rounded-xl border p-2.5 ${
+                                          access
+                                            ? "border-emerald-200 bg-emerald-50"
+                                            : "border-red-200 bg-red-50"
+                                        }`}
                                       >
-                                        <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50 p-3">
-                                          <div>
-                                            <p className="text-sm font-semibold text-slate-800">
-                                              {role.roleName || "Unnamed Role"}
-                                            </p>
-                                            <p className="text-xs text-slate-500">
-                                              {roleEmployees.length} available
-                                              employees
-                                            </p>
-                                          </div>
+                                        <Avatar
+                                          text={getEmployeeName(person)}
+                                          size="h-9 w-9"
+                                        />
 
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              toggleAllGrantEmployees(
-                                                roleEmployeeIds
-                                              )
-                                            }
-                                            className="text-xs font-semibold text-[#2d7f6b]"
-                                          >
-                                            {allSelected
-                                              ? "Deselect All"
-                                              : "Select All"}
-                                          </button>
+                                        <div className="min-w-0 flex-1">
+                                          <p className="truncate text-sm font-semibold text-slate-900">
+                                            {getEmployeeName(person)}
+                                            {isMe && (
+                                              <span className="ml-1.5 rounded-full bg-[#2d7f6b] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                                YOU
+                                              </span>
+                                            )}
+                                          </p>
+
+                                          <p className="truncate text-xs text-slate-500">
+                                            {[
+                                              getEmployeeCode(person),
+                                              getDepartmentName(person),
+                                            ]
+                                              .filter(Boolean)
+                                              .join(" · ") ||
+                                              person.email ||
+                                              ""}
+                                          </p>
                                         </div>
 
-                                        <div className="divide-y divide-slate-100">
-                                          {roleEmployees.map((person) => {
-                                            const personId = getId(person);
-
-                                            return (
-                                              <label
-                                                key={personId}
-                                                className="flex cursor-pointer items-center gap-3 p-3 hover:bg-slate-50"
-                                              >
-                                                <input
-                                                  type="checkbox"
-                                                  checked={selectedGrantEmployeeIds.includes(
-                                                    personId
-                                                  )}
-                                                  onChange={() =>
-                                                    toggleGrantEmployee(
-                                                      personId
-                                                    )
-                                                  }
-                                                  className="h-4 w-4 accent-[#2d7f6b]"
-                                                />
-
-                                                <Avatar
-                                                  text={getEmployeeName(person)}
-                                                  size="h-8 w-8"
-                                                />
-
-                                                <div className="min-w-0 flex-1">
-                                                  <p className="truncate text-sm font-medium text-slate-800">
-                                                    {getEmployeeName(person)}
-                                                  </p>
-                                                  <p className="truncate text-xs text-slate-500">
-                                                    {getEmployeeCode(person)}
-                                                  </p>
-                                                </div>
-                                              </label>
-                                            );
-                                          })}
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-
-                                  {grantableHierarchyEmployees.filter(
-                                    (person) =>
-                                      !projectAccessIds.has(getId(person))
-                                  ).length === 0 && (
-                                    <p className="py-5 text-center text-sm text-slate-500">
-                                      All eligible employees already have
-                                      project access.
-                                    </p>
-                                  )}
-                                </div>
-
-                                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2d7f6b]/15 pt-3">
-                                  <p className="text-xs text-slate-600">
-                                    {selectedGrantEmployeeIds.length}{" "}
-                                    employee(s) selected
-                                  </p>
-
-                                  <button
-                                    type="button"
-                                    onClick={grantProjectAccess}
-                                    disabled={
-                                      selectedGrantEmployeeIds.length === 0 ||
-                                      busy === "grant-access"
-                                    }
-                                    className={buttonPrimary}
-                                  >
-                                    {busy === "grant-access" ? (
-                                      <RefreshCw
-                                        size={14}
-                                        className="animate-spin"
-                                      />
-                                    ) : (
-                                      <UserPlus size={14} />
-                                    )}
-
-                                    {busy === "grant-access"
-                                      ? "Granting Access..."
-                                      : "Grant Access"}
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div>
-                                <h4 className="mb-3 text-sm font-semibold text-slate-800">
-                                  Employees with Project Access
-                                </h4>
-
-                                {employeesLoading ? (
-                                  <p className="text-sm text-slate-500">
-                                    Loading employees...
-                                  </p>
-                                ) : grantedEmployees.length > 0 ? (
-                                  <div className="grid gap-3 sm:grid-cols-2">
-                                    {grantedEmployees.map((item) => {
-                                      const person = item.employee || item;
-
-                                      return (
-                                        <div
-                                          key={getId(person)}
-                                          className="flex items-center gap-3 rounded-xl border border-slate-200 p-3"
-                                        >
-                                          <Avatar
-                                            text={getEmployeeName(person)}
-                                            size="h-9 w-9"
-                                          />
-
-                                          <div className="min-w-0 flex-1">
-                                            <p className="truncate text-sm font-semibold text-slate-800">
-                                              {getEmployeeName(person)}
-                                            </p>
-                                            <p className="truncate text-xs text-slate-500">
-                                              {[
-                                                getEmployeeCode(person),
-                                                getRoleName(person),
-                                                getDepartmentName(person),
-                                              ]
-                                                .filter(Boolean)
-                                                .join(" · ")}
-                                            </p>
-                                          </div>
-
+                                        {canManageAccess && access && !isMe && (
                                           <button
                                             type="button"
                                             onClick={() =>
                                               revokeProjectAccess(person)
                                             }
                                             disabled={
-                                              busy ===
-                                              `revoke-${getId(person)}`
+                                              busy === `revoke-${personId}`
                                             }
                                             title="Revoke access"
-                                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
                                           >
-                                            <UserMinus size={14} />
-                                            Revoke
-                                          </button>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                ) : (
-                                  <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
-                                    No employees have been granted access by
-                                    you.
-                                  </p>
-                                )}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </Card>
-                  </div>
-
-                  {/* ========== RIGHT COLUMN: PROJECT MODULES (VP ONLY) ========== */}
-
-                  {isVicePresident && (
-                    <div className="min-w-0 space-y-5">
-                      <Card
-                        title="Project Modules"
-                        action={
-                          <div className="flex items-center gap-3">
-                            <span className="rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700">
-                              {modules.length} modules
-                            </span>
-
-                            {isOwner && (
-                              <button
-                                type="button"
-                                onClick={openAddModule}
-                                className={`${buttonPrimary} !px-3.5 !py-2 !text-xs`}
-                              >
-                                <Plus size={15} />
-                                Add Module
-                              </button>
-                            )}
-                          </div>
-                        }
-                      >
-                        <p className="-mt-1 mb-4 text-xs text-slate-500">
-                          Each employee has an independent assignment and
-                          status.
-                        </p>
-
-                        <div className="space-y-3">
-                          {modules.map((module, index) => {
-                            const moduleId = getId(module);
-                            const assignments = module.employees || [];
-                            const myAssignment = myAssignmentForModule(module);
-                            const expanded =
-                              expandedModules[moduleId] !== false;
-
-                            return (
-                              <div
-                                key={moduleId}
-                                className="overflow-hidden rounded-xl border border-slate-200"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleModule(moduleId)}
-                                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                                  >
-                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#e8f3f0] text-sm font-semibold text-[#2d7f6b]">
-                                      {index + 1}
-                                    </span>
-
-                                    <span className="min-w-0">
-                                      <span className="block truncate text-sm font-semibold text-slate-900">
-                                        {module.moduleName}
-                                      </span>
-                                      <span className="mt-0.5 block text-xs text-slate-500">
-                                        {assignments.length} employee
-                                        assignment
-                                        {assignments.length !== 1 ? "s" : ""}
-                                      </span>
-                                    </span>
-
-                                    {expanded ? (
-                                      <ChevronUp
-                                        size={17}
-                                        className="ml-auto shrink-0 text-slate-400"
-                                      />
-                                    ) : (
-                                      <ChevronDown
-                                        size={17}
-                                        className="ml-auto shrink-0 text-slate-400"
-                                      />
-                                    )}
-                                  </button>
-
-                                  {isOwner && (
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => openEditModule(module)}
-                                        title="Edit module"
-                                        className={iconButton}
-                                      >
-                                        <Pencil size={15} />
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={() => deleteModule(module)}
-                                        disabled={busy === `module-${moduleId}`}
-                                        title="Delete module"
-                                        className={`${iconButton} hover:bg-red-50 hover:text-red-600`}
-                                      >
-                                        <Trash2 size={15} />
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-
-                                {expanded && (
-                                  <div className="space-y-4 border-t border-slate-100 p-4">
-                                    {/* MY OWN ASSIGNMENT */}
-
-                                    {myAssignment && (
-                                      <div className="rounded-xl border border-[#2d7f6b]/25 bg-[#e8f3f0]/50 p-4">
-                                        <div className="flex flex-wrap items-center justify-between gap-3">
-                                          <div>
-                                            <p className="text-xs font-semibold uppercase tracking-wide text-[#2d7f6b]">
-                                              Your Assignment
-                                            </p>
-                                            <p className="mt-1 text-sm font-semibold text-slate-900">
-                                              {module.moduleName}
-                                            </p>
-                                          </div>
-
-                                          <StatusPill
-                                            status={myAssignment.status}
-                                          />
-                                        </div>
-
-                                        {myAssignment.description && (
-                                          <p className="mt-3 whitespace-pre-wrap text-sm text-slate-600">
-                                            {myAssignment.description}
-                                          </p>
-                                        )}
-
-                                        <div className="mt-3 flex flex-wrap items-center gap-3">
-                                          <label className="text-xs font-medium text-slate-600">
-                                            Update your status
-                                          </label>
-
-                                          <select
-                                            value={
-                                              myAssignment.status || "Assigned"
-                                            }
-                                            disabled={
-                                              busy === `status-${moduleId}`
-                                            }
-                                            onChange={(event) =>
-                                              updateAssignmentStatus(
-                                                moduleId,
-                                                event.target.value
-                                              )
-                                            }
-                                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-[#2d7f6b] disabled:opacity-50"
-                                          >
-                                            {MY_STATUSES.map((status) => (
-                                              <option
-                                                key={status}
-                                                value={status}
-                                              >
-                                                {status}
-                                              </option>
-                                            ))}
-                                          </select>
-
-                                          {busy === `status-${moduleId}` && (
-                                            <RefreshCw
-                                              size={14}
-                                              className="animate-spin text-[#2d7f6b]"
-                                            />
-                                          )}
-                                        </div>
-                                      </div>
-                                    )}
-
-                                    {/* ALL EMPLOYEE ASSIGNMENTS */}
-
-                                    <div>
-                                      <div className="mb-3 flex items-center justify-between">
-                                        <h4 className="text-sm font-semibold text-slate-800">
-                                          Employee Assignments
-                                        </h4>
-                                        <span className="text-xs text-slate-400">
-                                          {assignments.length} assigned
-                                        </span>
-                                      </div>
-
-                                      {assignments.length > 0 ? (
-                                        <div className="grid gap-3">
-                                          {assignments.map((assignment) => {
-                                            const assignedEmployee =
-                                              assignment.employeeId;
-                                            const assignedId =
-                                              getId(assignedEmployee);
-                                            const isMe =
-                                              assignedId === employeeId;
-
-                                            return (
-                                              <div
-                                                key={
-                                                  assignment._id || assignedId
-                                                }
-                                                className={`rounded-xl border p-3 ${
-                                                  isMe
-                                                    ? "border-[#2d7f6b]/30 bg-[#e8f3f0]/40"
-                                                    : "border-slate-200 bg-white"
-                                                }`}
-                                              >
-                                                <div className="flex items-start gap-3">
-                                                  <Avatar
-                                                    text={getEmployeeName(
-                                                      assignedEmployee
-                                                    )}
-                                                    size="h-9 w-9"
-                                                  />
-
-                                                  <div className="min-w-0 flex-1">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                      <p className="truncate text-sm font-semibold text-slate-900">
-                                                        {getEmployeeName(
-                                                          assignedEmployee
-                                                        )}
-                                                      </p>
-
-                                                      {isMe && (
-                                                        <span className="rounded-full bg-[#2d7f6b] px-2 py-0.5 text-[10px] font-bold text-white">
-                                                          YOU
-                                                        </span>
-                                                      )}
-                                                    </div>
-
-                                                    <p className="mt-0.5 truncate text-xs text-slate-500">
-                                                      {[
-                                                        getEmployeeCode(
-                                                          assignedEmployee
-                                                        ),
-                                                        getRoleName(
-                                                          assignedEmployee
-                                                        ),
-                                                        getDepartmentName(
-                                                          assignedEmployee
-                                                        ),
-                                                      ]
-                                                        .filter(Boolean)
-                                                        .join(" · ")}
-                                                    </p>
-                                                  </div>
-
-                                                  {isOwner && (
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        removeModuleEmployee(
-                                                          module,
-                                                          assignment
-                                                        )
-                                                      }
-                                                      disabled={
-                                                        busy ===
-                                                        `remove-${moduleId}-${assignedId}`
-                                                      }
-                                                      title="Remove employee from module"
-                                                      className={`${iconButton} !p-1.5 hover:bg-red-50 hover:text-red-600`}
-                                                    >
-                                                      <UserMinus size={15} />
-                                                    </button>
-                                                  )}
-                                                </div>
-
-                                                {assignment.description && (
-                                                  <p className="mt-3 whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-2.5 text-sm text-slate-600">
-                                                    {assignment.description}
-                                                  </p>
-                                                )}
-
-                                                <div className="mt-3 flex items-center justify-between gap-2">
-                                                  <span className="text-[11px] text-slate-400">
-                                                    Assigned:{" "}
-                                                    {formatDate(
-                                                      assignment.createdAt
-                                                    )}
-                                                  </span>
-
-                                                  <StatusPill
-                                                    status={assignment.status}
-                                                  />
-                                                </div>
-                                              </div>
-                                            );
-                                          })}
-                                        </div>
-                                      ) : (
-                                        <div className="rounded-xl border border-dashed border-slate-200 px-4 py-7 text-center">
-                                          <Users
-                                            size={25}
-                                            className="mx-auto text-slate-300"
-                                          />
-                                          <p className="mt-2 text-sm font-medium text-slate-600">
-                                            No employees assigned yet
-                                          </p>
-                                        </div>
-                                      )}
-                                    </div>
-
-                                    {/* ASSIGN EMPLOYEE */}
-
-                                    {isOwner && (
-                                      <div className="rounded-xl border border-dashed border-[#2d7f6b]/40 bg-[#e8f3f0]/30 p-4">
-                                        <div className="mb-3 flex items-center gap-2">
-                                          <UserPlus
-                                            size={17}
-                                            className="text-[#2d7f6b]"
-                                          />
-                                          <h4 className="text-sm font-semibold text-slate-800">
-                                            Assign Employee
-                                          </h4>
-                                        </div>
-
-                                        <div className="grid grid-cols-1 gap-3">
-                                          <select
-                                            value={
-                                              assignmentForms[moduleId]
-                                                ?.employeeId || ""
-                                            }
-                                            disabled={employeesLoading}
-                                            onChange={(event) =>
-                                              updateAssignmentForm(
-                                                moduleId,
-                                                "employeeId",
-                                                event.target.value
-                                              )
-                                            }
-                                            className={`${inputClass} min-w-0`}
-                                          >
-                                            <option value="">
-                                              {employeesLoading
-                                                ? "Loading employees..."
-                                                : "Select employee"}
-                                            </option>
-
-                                            {assignableEmployees
-                                              .filter(
-                                                (person) =>
-                                                  !assignments.some(
-                                                    (assignment) =>
-                                                      getId(
-                                                        assignment.employeeId
-                                                      ) === getId(person)
-                                                  )
-                                              )
-                                              .map((person) => (
-                                                <option
-                                                  key={getId(person)}
-                                                  value={getId(person)}
-                                                >
-                                                  {getEmployeeName(person)}
-                                                  {getEmployeeCode(person)
-                                                    ? ` (${getEmployeeCode(
-                                                        person
-                                                      )})`
-                                                    : ""}
-                                                </option>
-                                              ))}
-                                          </select>
-
-                                          <input
-                                            type="text"
-                                            value={
-                                              assignmentForms[moduleId]
-                                                ?.description || ""
-                                            }
-                                            onChange={(event) =>
-                                              updateAssignmentForm(
-                                                moduleId,
-                                                "description",
-                                                event.target.value
-                                              )
-                                            }
-                                            placeholder="Assignment description (optional)"
-                                            className={`${inputClass} min-w-0`}
-                                          />
-
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              assignEmployeeToModule(moduleId)
-                                            }
-                                            disabled={
-                                              !assignmentForms[moduleId]
-                                                ?.employeeId ||
-                                              busy === `assign-${moduleId}`
-                                            }
-                                            className={buttonPrimary}
-                                          >
-                                            {busy === `assign-${moduleId}` ? (
+                                            {busy === `revoke-${personId}` ? (
                                               <RefreshCw
-                                                size={14}
+                                                size={13}
                                                 className="animate-spin"
                                               />
                                             ) : (
-                                              <UserPlus size={14} />
+                                              <UserMinus size={13} />
                                             )}
-                                            Assign
+                                            Revoke
                                           </button>
-                                        </div>
+                                        )}
 
-                                        <p className="mt-2 text-[11px] text-slate-500">
-                                          Only employees who already have access
-                                          to this project can be assigned.
-                                        </p>
+                                        {canManageAccess &&
+                                          !access &&
+                                          canGrantThis && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                grantAccessTo(
+                                                  [personId],
+                                                  `grant-${personId}`
+                                                )
+                                              }
+                                              disabled={
+                                                busy === `grant-${personId}`
+                                              }
+                                              title="Grant access"
+                                              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#2d7f6b] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#256a59] disabled:opacity-50"
+                                            >
+                                              {busy === `grant-${personId}` ? (
+                                                <RefreshCw
+                                                  size={13}
+                                                  className="animate-spin"
+                                                />
+                                              ) : (
+                                                <UserPlus size={13} />
+                                              )}
+                                              Grant
+                                            </button>
+                                          )}
                                       </div>
-                                    )}
-                                  </div>
-                                )}
+                                    );
+                                  })}
+                                </div>
                               </div>
                             );
                           })}
 
-                          {modules.length === 0 && (
-                            <div className="py-12 text-center">
-                              <Layers3
-                                size={34}
-                                className="mx-auto text-slate-300"
-                              />
-                              <p className="mt-3 text-sm font-semibold text-slate-700">
-                                No modules found
-                              </p>
-                              <p className="mt-1 text-xs text-slate-500">
-                                Add modules to start assigning employees.
-                              </p>
-                            </div>
+                          {teamGroups.length === 0 && (
+                            <p className="text-sm text-slate-500">
+                              No team members to show.
+                            </p>
                           )}
                         </div>
-                      </Card>
-                    </div>
-                  )}
+                      )}
+                    </Card>
+
+                    {/* ==============================================
+                        ROW 3: PROJECT MODULES (hidden)
+                        Dekhate chaile file-er upore
+                        SHOW_PROJECT_MODULES = true koro.
+                    ============================================== */}
+
+                    {SHOW_PROJECT_MODULES && isVicePresident && (
+                      <div className="min-w-0 space-y-5">
+                        <Card
+                          title="Project Modules"
+                          action={
+                            <div className="flex items-center gap-3">
+                              <span className="rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700">
+                                {modules.length} modules
+                              </span>
+
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={openAddModule}
+                                  className={`${buttonPrimary} !px-3.5 !py-2 !text-xs`}
+                                >
+                                  <Plus size={15} />
+                                  Add Module
+                                </button>
+                              )}
+                            </div>
+                          }
+                        >
+                          <p className="-mt-1 mb-4 text-xs text-slate-500">
+                            Each employee has an independent assignment and
+                            status.
+                          </p>
+
+                          <div className="space-y-3">
+                            {modules.map((module, index) => {
+                              const moduleId = getId(module);
+                              const assignments = module.employees || [];
+                              const myAssignment = myAssignmentForModule(module);
+                              const expanded =
+                                expandedModules[moduleId] !== false;
+
+                              return (
+                                <div
+                                  key={moduleId}
+                                  className="overflow-hidden rounded-xl border border-slate-200"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleModule(moduleId)}
+                                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                                    >
+                                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#e8f3f0] text-sm font-semibold text-[#2d7f6b]">
+                                        {index + 1}
+                                      </span>
+
+                                      <span className="min-w-0">
+                                        <span className="block truncate text-sm font-semibold text-slate-900">
+                                          {module.moduleName}
+                                        </span>
+                                        <span className="mt-0.5 block text-xs text-slate-500">
+                                          {assignments.length} employee
+                                          assignment
+                                          {assignments.length !== 1 ? "s" : ""}
+                                        </span>
+                                      </span>
+
+                                      {expanded ? (
+                                        <ChevronUp
+                                          size={17}
+                                          className="ml-auto shrink-0 text-slate-400"
+                                        />
+                                      ) : (
+                                        <ChevronDown
+                                          size={17}
+                                          className="ml-auto shrink-0 text-slate-400"
+                                        />
+                                      )}
+                                    </button>
+
+                                    {isOwner && (
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditModule(module)}
+                                          title="Edit module"
+                                          className={iconButton}
+                                        >
+                                          <Pencil size={15} />
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => deleteModule(module)}
+                                          disabled={busy === `module-${moduleId}`}
+                                          title="Delete module"
+                                          className={`${iconButton} hover:bg-red-50 hover:text-red-600`}
+                                        >
+                                          <Trash2 size={15} />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {expanded && (
+                                    <div className="space-y-4 border-t border-slate-100 p-4">
+                                      {/* MY OWN ASSIGNMENT */}
+
+                                      {myAssignment && (
+                                        <div className="rounded-xl border border-[#2d7f6b]/25 bg-[#e8f3f0]/50 p-4">
+                                          <div className="flex flex-wrap items-center justify-between gap-3">
+                                            <div>
+                                              <p className="text-xs font-semibold uppercase tracking-wide text-[#2d7f6b]">
+                                                Your Assignment
+                                              </p>
+                                              <p className="mt-1 text-sm font-semibold text-slate-900">
+                                                {module.moduleName}
+                                              </p>
+                                            </div>
+
+                                            <StatusPill
+                                              status={myAssignment.status}
+                                            />
+                                          </div>
+
+                                          {myAssignment.description && (
+                                            <p className="mt-3 whitespace-pre-wrap text-sm text-slate-600">
+                                              {myAssignment.description}
+                                            </p>
+                                          )}
+
+                                          <div className="mt-3 flex flex-wrap items-center gap-3">
+                                            <label className="text-xs font-medium text-slate-600">
+                                              Update your status
+                                            </label>
+
+                                            <select
+                                              value={
+                                                myAssignment.status || "Assigned"
+                                              }
+                                              disabled={
+                                                busy === `status-${moduleId}`
+                                              }
+                                              onChange={(event) =>
+                                                updateAssignmentStatus(
+                                                  moduleId,
+                                                  event.target.value
+                                                )
+                                              }
+                                              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-[#2d7f6b] disabled:opacity-50"
+                                            >
+                                              {MY_STATUSES.map((status) => (
+                                                <option
+                                                  key={status}
+                                                  value={status}
+                                                >
+                                                  {status}
+                                                </option>
+                                              ))}
+                                            </select>
+
+                                            {busy === `status-${moduleId}` && (
+                                              <RefreshCw
+                                                size={14}
+                                                className="animate-spin text-[#2d7f6b]"
+                                              />
+                                            )}
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {/* ALL EMPLOYEE ASSIGNMENTS */}
+
+                                      <div>
+                                        <div className="mb-3 flex items-center justify-between">
+                                          <h4 className="text-sm font-semibold text-slate-800">
+                                            Employee Assignments
+                                          </h4>
+                                          <span className="text-xs text-slate-400">
+                                            {assignments.length} assigned
+                                          </span>
+                                        </div>
+
+                                        {assignments.length > 0 ? (
+                                          <div className="grid gap-3">
+                                            {assignments.map((assignment) => {
+                                              const assignedEmployee =
+                                                assignment.employeeId;
+                                              const assignedId =
+                                                getId(assignedEmployee);
+                                              const isMe =
+                                                assignedId === employeeId;
+
+                                              return (
+                                                <div
+                                                  key={
+                                                    assignment._id || assignedId
+                                                  }
+                                                  className={`rounded-xl border p-3 ${
+                                                    isMe
+                                                      ? "border-[#2d7f6b]/30 bg-[#e8f3f0]/40"
+                                                      : "border-slate-200 bg-white"
+                                                  }`}
+                                                >
+                                                  <div className="flex items-start gap-3">
+                                                    <Avatar
+                                                      text={getEmployeeName(
+                                                        assignedEmployee
+                                                      )}
+                                                      size="h-9 w-9"
+                                                    />
+
+                                                    <div className="min-w-0 flex-1">
+                                                      <div className="flex flex-wrap items-center gap-2">
+                                                        <p className="truncate text-sm font-semibold text-slate-900">
+                                                          {getEmployeeName(
+                                                            assignedEmployee
+                                                          )}
+                                                        </p>
+
+                                                        {isMe && (
+                                                          <span className="rounded-full bg-[#2d7f6b] px-2 py-0.5 text-[10px] font-bold text-white">
+                                                            YOU
+                                                          </span>
+                                                        )}
+                                                      </div>
+
+                                                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                                                        {[
+                                                          getEmployeeCode(
+                                                            assignedEmployee
+                                                          ),
+                                                          getRoleName(
+                                                            assignedEmployee
+                                                          ),
+                                                          getDepartmentName(
+                                                            assignedEmployee
+                                                          ),
+                                                        ]
+                                                          .filter(Boolean)
+                                                          .join(" · ")}
+                                                      </p>
+                                                    </div>
+
+                                                    {isOwner && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          removeModuleEmployee(
+                                                            module,
+                                                            assignment
+                                                          )
+                                                        }
+                                                        disabled={
+                                                          busy ===
+                                                          `remove-${moduleId}-${assignedId}`
+                                                        }
+                                                        title="Remove employee from module"
+                                                        className={`${iconButton} !p-1.5 hover:bg-red-50 hover:text-red-600`}
+                                                      >
+                                                        <UserMinus size={15} />
+                                                      </button>
+                                                    )}
+                                                  </div>
+
+                                                  {assignment.description && (
+                                                    <p className="mt-3 whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-2.5 text-sm text-slate-600">
+                                                      {assignment.description}
+                                                    </p>
+                                                  )}
+
+                                                  <div className="mt-3 flex items-center justify-between gap-2">
+                                                    <span className="text-[11px] text-slate-400">
+                                                      Assigned:{" "}
+                                                      {formatDate(
+                                                        assignment.createdAt
+                                                      )}
+                                                    </span>
+
+                                                    <StatusPill
+                                                      status={assignment.status}
+                                                    />
+                                                  </div>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        ) : (
+                                          <div className="rounded-xl border border-dashed border-slate-200 px-4 py-7 text-center">
+                                            <Users
+                                              size={25}
+                                              className="mx-auto text-slate-300"
+                                            />
+                                            <p className="mt-2 text-sm font-medium text-slate-600">
+                                              No employees assigned yet
+                                            </p>
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      {/* ASSIGN EMPLOYEE */}
+
+                                      {isOwner && (
+                                        <div className="rounded-xl border border-dashed border-[#2d7f6b]/40 bg-[#e8f3f0]/30 p-4">
+                                          <div className="mb-3 flex items-center gap-2">
+                                            <UserPlus
+                                              size={17}
+                                              className="text-[#2d7f6b]"
+                                            />
+                                            <h4 className="text-sm font-semibold text-slate-800">
+                                              Assign Employee
+                                            </h4>
+                                          </div>
+
+                                          <div className="grid grid-cols-1 gap-3">
+                                            <select
+                                              value={
+                                                assignmentForms[moduleId]
+                                                  ?.employeeId || ""
+                                              }
+                                              disabled={employeesLoading}
+                                              onChange={(event) =>
+                                                updateAssignmentForm(
+                                                  moduleId,
+                                                  "employeeId",
+                                                  event.target.value
+                                                )
+                                              }
+                                              className={`${inputClass} min-w-0`}
+                                            >
+                                              <option value="">
+                                                {employeesLoading
+                                                  ? "Loading employees..."
+                                                  : "Select employee"}
+                                              </option>
+
+                                              {assignableEmployees
+                                                .filter(
+                                                  (person) =>
+                                                    !assignments.some(
+                                                      (assignment) =>
+                                                        getId(
+                                                          assignment.employeeId
+                                                        ) === getId(person)
+                                                    )
+                                                )
+                                                .map((person) => (
+                                                  <option
+                                                    key={getId(person)}
+                                                    value={getId(person)}
+                                                  >
+                                                    {getEmployeeName(person)}
+                                                    {getEmployeeCode(person)
+                                                      ? ` (${getEmployeeCode(
+                                                          person
+                                                        )})`
+                                                      : ""}
+                                                  </option>
+                                                ))}
+                                            </select>
+
+                                            <input
+                                              type="text"
+                                              value={
+                                                assignmentForms[moduleId]
+                                                  ?.description || ""
+                                              }
+                                              onChange={(event) =>
+                                                updateAssignmentForm(
+                                                  moduleId,
+                                                  "description",
+                                                  event.target.value
+                                                )
+                                              }
+                                              placeholder="Assignment description (optional)"
+                                              className={`${inputClass} min-w-0`}
+                                            />
+
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                assignEmployeeToModule(moduleId)
+                                              }
+                                              disabled={
+                                                !assignmentForms[moduleId]
+                                                  ?.employeeId ||
+                                                busy === `assign-${moduleId}`
+                                              }
+                                              className={buttonPrimary}
+                                            >
+                                              {busy === `assign-${moduleId}` ? (
+                                                <RefreshCw
+                                                  size={14}
+                                                  className="animate-spin"
+                                                />
+                                              ) : (
+                                                <UserPlus size={14} />
+                                              )}
+                                              Assign
+                                            </button>
+                                          </div>
+
+                                          <p className="mt-2 text-[11px] text-slate-500">
+                                            Only employees who already have access
+                                            to this project can be assigned.
+                                          </p>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+
+                            {modules.length === 0 && (
+                              <div className="py-12 text-center">
+                                <Layers3
+                                  size={34}
+                                  className="mx-auto text-slate-300"
+                                />
+                                <p className="mt-3 text-sm font-semibold text-slate-700">
+                                  No modules found
+                                </p>
+                                <p className="mt-1 text-xs text-slate-500">
+                                  Add modules to start assigning employees.
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        </Card>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </section>

@@ -452,26 +452,21 @@ const leavesByDate = useMemo(() => {
   // 6. EDIT HOLIDAY
   // =====================================================
 
-  const startEdit = (holiday) => {
-    if (holiday.type === "Government") {
-      toast.error("Government holidays cannot be edited.");
-      return;
-    }
+const startEdit = (holiday) => {
+  setEditing(holiday);
 
-    setEditing(holiday);
+  setSelectedDate(holiday.startDate);
 
-    setSelectedDate(holiday.startDate);
+  setForm({
+    name: holiday.name,
+    type: holiday.type,
+    date: holiday.startDate,
+  });
 
-    setForm({
-      name: holiday.name,
-      type: holiday.type,
-      date: holiday.startDate,
-    });
+  const { year, month } = parseKey(holiday.startDate);
 
-    const { year, month } = parseKey(holiday.startDate);
-
-    setView({ year, month });
-  };
+  setView({ year, month });
+};
 
   // =====================================================
   // 7. CREATE / UPDATE HOLIDAY
@@ -501,11 +496,6 @@ const leavesByDate = useMemo(() => {
 
     if (!HOLIDAY_TYPES.includes(form.type)) {
       toast.error("Invalid holiday type.");
-      return;
-    }
-
-    if (editing && editing.type === "Government") {
-      toast.error("Government holidays cannot be edited.");
       return;
     }
 
@@ -863,8 +853,7 @@ const leavesByDate = useMemo(() => {
 
                   <div className="flex shrink-0 items-center gap-2">
 
-                    {holiday.type !== "Government" && (
-                      <>
+
                         <button
                           type="button"
                           onClick={() => startEdit(holiday)}
@@ -888,8 +877,7 @@ const leavesByDate = useMemo(() => {
                             <Trash2 size={14} />
                           )}
                         </button>
-                      </>
-                    )}
+
 
                     <span
                       className={`rounded-full px-3 py-1 text-xs font-semibold ${

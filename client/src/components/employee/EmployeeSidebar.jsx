@@ -30,7 +30,25 @@ const RAIL_BG = "bg-[#0e4a68]";
 
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e4a68]";
+// Standard notification badge (count pill)
+const NavBadge = ({ count, label = "pending" }) => {
+  if (!count || count <= 0) return null;
 
+  return (
+    <span
+      role="status"
+      aria-label={`${count} ${label}`}
+      className={[
+        "ml-auto inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center",
+        "rounded-full bg-red-600 px-1.5",
+        "text-[11px] font-bold leading-none tabular-nums !text-white",
+        "shadow-sm ring-2 ring-white/90",
+      ].join(" ")}
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+};
 const isPathActive = (item, pathname) =>
   item.end
     ? pathname === item.path
@@ -49,6 +67,8 @@ const EmployeeSidebar = ({ open, employee, onLogout, setSidebarOpen }) => {
     useState(false);
   const [hasPendingLeaveApprovals, setHasPendingLeaveApprovals] =
     useState(false);
+    const [pendingProfileRequestCount, setPendingProfileRequestCount] =
+  useState(0);
   // Which dropdown groups are expanded (multiple can be open together)
   const [expandedGroups, setExpandedGroups] = useState({});
 
@@ -136,6 +156,60 @@ const EmployeeSidebar = ({ open, employee, onLogout, setSidebarOpen }) => {
       isMounted = false;
     };
   }, [employeeId]);
+
+  // =========================================
+// CHECK PENDING PROFILE CHANGE REQUESTS
+// =========================================
+
+useEffect(() => {
+  let isMounted = true;
+
+  const loadPendingProfileRequests = async () => {
+    if (!employeeId || !isHR) {
+      setPendingProfileRequestCount(0);
+      return;
+    }
+
+    try {
+      const { data } = await api.get(
+        "/employees/profile-change-requests/hr",
+        { withCredentials: true }
+      );
+
+      const requestList = Array.isArray(data)
+        ? data
+        : data.requests ||
+          data.profileChangeRequests ||
+          data.data ||
+          [];
+
+      const waitingCount = Array.isArray(requestList)
+        ? requestList.filter((request) =>
+            ["Pending", "Processing"].includes(request.status)
+          ).length
+        : Number(data?.count || 0);
+
+      if (isMounted) {
+        setPendingProfileRequestCount(waitingCount);
+      }
+    } catch (error) {
+      console.error(
+        "Failed to load pending profile requests:",
+        error.response?.data || error
+      );
+
+      if (isMounted) {
+        setPendingProfileRequestCount(0);
+      }
+    }
+  };
+
+  loadPendingProfileRequests();
+
+  return () => {
+    isMounted = false;
+  };
+}, [employeeId, isHR, pathname]);
 
   // =========================================
   // CHECK LEAVE APPROVAL ACCESS
@@ -471,9 +545,15 @@ const EmployeeSidebar = ({ open, employee, onLogout, setSidebarOpen }) => {
                             isActive ? "text-[#0b5f85]" : "text-white"
                           }`}
                         />
-                        <span className="min-w-0 flex-1 break-words">
-                          {item.label}
-                        </span>
+                       <span className="min-w-0 flex-1 break-words">
+  {item.label}
+</span>
+{item.id === "update-profile-requests" && (
+  <NavBadge
+    count={pendingProfileRequestCount}
+    label="pending profile requests"
+  />
+)}
                       </>
                     )}
                   </NavLink>
