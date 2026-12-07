@@ -106,28 +106,19 @@ const getTaskStatusClass = (status) => {
   if (status === "On Break") return "bg-orange-100 text-orange-800 ring-orange-300";
   return "bg-slate-100 text-slate-700 ring-slate-300";
 };
-const getProjectName = (projectId, projects = [], fallbackName = "") => {
-  // MongoDB populated project
-  if (projectId && typeof projectId === "object") {
-    return (
-      projectId.projectName ||
-      projectId.name ||
-      fallbackName ||
-      "—"
-    );
-  }
+const getProjectName = (projectId, projects = []) => {
+  const id =
+    typeof projectId === "object" && projectId !== null
+      ? projectId._id || projectId.id
+      : projectId;
 
-  // Redux draft / MongoDB unpopulated project ID
+  if (!id) return "—";
+
   const project = projects.find(
-    (p) => String(p._id) === String(projectId)
+    (p) => String(p._id) === String(id)
   );
 
-  return (
-    project?.projectName ||
-    project?.name ||
-    fallbackName ||
-    "—"
-  );
+  return project?.projectName || project?.name || "—";
 };
 
 const getApprovalRowClass = (item) => {
@@ -1881,11 +1872,7 @@ const mainExportRecords = useMemo(() => {
                   {combinedVisibleTimesheets.map((item, index) => {
                     console.log("MY RECORD DATE:", item.date);
                     const locked = item.approvalStatus === "Approved";
-                    const project = getProjectName(
-                      item.projectId,
-                      projects,
-                      item.projectName
-                    );
+                    const project = getProjectName(item.projectId, projects);
                     const activeBreak = item.taskStatus === "On Break" && item.breakTime && !item.breakTime.endTime;
                     const isBusy = (action) => actionId === `${item._id || item.clientTimesheetId}-${action}`;
                     const isEditing = (field) => editing?.id === item._id && editing?.field === field;
@@ -2359,13 +2346,7 @@ const mainExportRecords = useMemo(() => {
               latestRejection?.reason ||
               item.rejectionReason ||
               "No rejection reason available.";
-
-            const project = getProjectName(
-  item.projectId,
-  projects,
-  item.projectName
-);
-
+            const project = getProjectName(item.projectId, projects);
             return (
               <motion.tr
                 key={item._id || item.clientTimesheetId}
@@ -2814,13 +2795,7 @@ const mainExportRecords = useMemo(() => {
                 </tr>
               ) : (
                 allTimesheetRecords.map((item, index) => {
-
-                  const project = getProjectName(
-  item.projectId,
-  projects,
-  item.projectName
-);
-
+                  const project = getProjectName(item.projectId, projects);
                   const approvalStatus =
                     item.approvalStatus || "Pending";
 

@@ -26,6 +26,22 @@ const getInlineRows = (state, scopeKey) => {
   return state.inlineRowsByScope[scopeKey];
 };
 
+// Normalize project reference.
+// Only MongoDB Project ID is stored as project identity.
+const normalizeProjectId = (data) => {
+  if (!data) return data;
+
+  const projectId =
+    data.projectId?._id ||
+    data.projectId?.id ||
+    data.projectId;
+
+  return {
+    ...data,
+    projectId: projectId ? String(projectId) : null,
+  };
+};
+
 const timesheetSlice = createSlice({
   name: "timesheets",
   initialState,
@@ -40,19 +56,22 @@ const timesheetSlice = createSlice({
 
       if (!scopeKey || !draft?.clientTimesheetId) return;
 
+      const normalizedDraft = normalizeProjectId(draft);
+
       const stack = getDrafts(state, scopeKey);
 
       const index = stack.findIndex(
         (item) =>
-          item.clientTimesheetId === draft.clientTimesheetId
+          item.clientTimesheetId ===
+          normalizedDraft.clientTimesheetId
       );
 
       if (index === -1) {
-        stack.push(draft);
+        stack.push(normalizedDraft);
       } else {
         stack[index] = {
           ...stack[index],
-          ...draft,
+          ...normalizedDraft,
         };
       }
     },
@@ -73,7 +92,7 @@ const timesheetSlice = createSlice({
       if (index !== -1) {
         stack[index] = {
           ...stack[index],
-          ...updates,
+          ...normalizeProjectId(updates),
         };
       }
     },
@@ -117,18 +136,20 @@ const timesheetSlice = createSlice({
 
       if (!scopeKey || !row?.id) return;
 
+      const normalizedRow = normalizeProjectId(row);
+
       const rows = getInlineRows(state, scopeKey);
 
       const index = rows.findIndex(
-        (item) => item.id === row.id
+        (item) => item.id === normalizedRow.id
       );
 
       if (index === -1) {
-        rows.push(row);
+        rows.push(normalizedRow);
       } else {
         rows[index] = {
           ...rows[index],
-          ...row,
+          ...normalizedRow,
         };
       }
     },
@@ -147,7 +168,7 @@ const timesheetSlice = createSlice({
       if (index !== -1) {
         rows[index] = {
           ...rows[index],
-          ...updates,
+          ...normalizeProjectId(updates),
         };
       }
     },
@@ -268,7 +289,8 @@ export const selectCompletedInlineRows = (
       item.taskStatus === "Completed" ||
       item.status === "Completed"
   );
-  // =====================================
+
+// =====================================
 // SELECT IN-PROGRESS TASKS
 // =====================================
 
