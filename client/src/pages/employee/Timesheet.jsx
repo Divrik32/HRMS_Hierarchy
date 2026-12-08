@@ -2698,7 +2698,6 @@ const mainExportRecords = useMemo(() => {
                       )}
                       {isEditingRejected ? "Cancel" : "Update"}
                     </button>
-
                   </div>
 
                   {isEditingRejected && (
