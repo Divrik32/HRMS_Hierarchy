@@ -72,6 +72,49 @@ const formatTime = (value) => {
     hour12: true,
   });
 };
+const toISTDateTimeInput = (value) => {
+  if (!value) return "";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: IST,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+
+  const get = (type) => parts.find((p) => p.type === type)?.value || "";
+
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
+};
+
+const fromISTDateTimeInput = (value) => {
+  if (!value) return null;
+
+  const match = value.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/
+  );
+
+  if (!match) return null;
+
+  const [, year, month, day, hour, minute] = match;
+
+  // IST = UTC + 05:30
+  return new Date(
+    Date.UTC(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour) - 5,
+      Number(minute) - 30
+    )
+  ).toISOString();
+};
 
 const formatMinutes = (value) => {
   if (value == null) return "—";
@@ -1210,20 +1253,21 @@ const saveEdit = async (item) => {
 };
 
   /* ---------- Rejected Timesheet Actions ---------- */
-
 const startRejectedUpdate = (item) => {
+  const totalMinutes = Number(item.estimatedTime) || 0;
+
   setRejectedDrafts((prev) => ({
     ...prev,
     [item._id]: {
       taskType: item.taskType || "Project",
       task: item.task || "Development",
       description: item.description || "",
-      estimatedHours: String(
-        Math.floor((Number(item.estimatedTime) || 0) / 60)
-      ),
-      estimatedMinutes: String(
-        (Number(item.estimatedTime) || 0) % 60
-      ),
+
+      estimatedHours: String(Math.floor(totalMinutes / 60)),
+      estimatedMinutes: String(totalMinutes % 60),
+
+      startTime: toISTDateTimeInput(item.startTime),
+      endTime: toISTDateTimeInput(item.endTime),
     },
   }));
 
@@ -1231,23 +1275,23 @@ const startRejectedUpdate = (item) => {
 };
 
 const handleRejectedAccept = async (item) => {
-const totalMinutes = Number(item.estimatedTime || 0);
+  const totalMinutes = Number(item.estimatedTime || 0);
 
-const draft = rejectedDrafts[item._id] || {
-  taskType: item.taskType || "Project",
-  task: item.task || "Development",
-  description: item.description || "",
-  estimatedHours: String(Math.floor(totalMinutes / 60)),
-  estimatedMinutes: String(totalMinutes % 60),
-};
+  const draft = rejectedDrafts[item._id] || {
+    taskType: item.taskType || "Project",
+    task: item.task || "Development",
+    description: item.description || "",
+    estimatedHours: String(Math.floor(totalMinutes / 60)),
+    estimatedMinutes: String(totalMinutes % 60),
+    startTime: toISTDateTimeInput(item.startTime),
+    endTime: toISTDateTimeInput(item.endTime),
+  };
 
-  // Task Type validation
   if (!["Project", "Learning", "Training"].includes(draft.taskType)) {
     toast.error("Please select a valid Task Type.");
     return;
   }
 
-  // Task / Module validation
   if (
     ![
       "Testing",
@@ -1262,13 +1306,11 @@ const draft = rejectedDrafts[item._id] || {
     return;
   }
 
-  // Description validation
   if (!draft.description?.trim()) {
     toast.error("Please enter Description.");
     return;
   }
 
-  // Estimated Time validation
   if (
     draft.estimatedHours === "" ||
     draft.estimatedMinutes === "" ||
@@ -1292,12 +1334,36 @@ const draft = rejectedDrafts[item._id] || {
     return;
   }
 
-  // Check whether at least one field changed
+  // Start / End Time validation
+  if (!draft.startTime || !draft.endTime) {
+    toast.error("Please select both Start Time and End Time.");
+    return;
+  }
+
+  const parsedStartTime = fromISTDateTimeInput(draft.startTime);
+  const parsedEndTime = fromISTDateTimeInput(draft.endTime);
+
+  if (!parsedStartTime || !parsedEndTime) {
+    toast.error("Please select valid Start Time and End Time.");
+    return;
+  }
+
+  if (new Date(parsedEndTime) <= new Date(parsedStartTime)) {
+    toast.error("End Time must be after Start Time.");
+    return;
+  }
+
   const hasChanges =
     draft.taskType !== (item.taskType || "Project") ||
     draft.task !== (item.task || "Development") ||
     draft.description.trim() !== (item.description || "") ||
-    estimatedTime !== Number(item.estimatedTime || 0);
+    estimatedTime !== Number(item.estimatedTime || 0) ||
+    parsedStartTime !== (item.startTime
+      ? new Date(item.startTime).toISOString()
+      : null) ||
+    parsedEndTime !== (item.endTime
+      ? new Date(item.endTime).toISOString()
+      : null);
 
   if (!hasChanges) {
     toast.error("Please change at least one field before accepting.");
@@ -1307,7 +1373,6 @@ const draft = rejectedDrafts[item._id] || {
   setRejectionSubmittingId(item._id);
 
   try {
-    // Send all four fields together
     await api.patch(
       `/timesheets/${item._id}/respond-to-rejection`,
       {
@@ -1316,6 +1381,9 @@ const draft = rejectedDrafts[item._id] || {
         task: draft.task,
         description: draft.description.trim(),
         estimatedTime,
+
+        startTime: parsedStartTime,
+        endTime: parsedEndTime,
       }
     );
 
@@ -2506,10 +2574,28 @@ const mainExportRecords = useMemo(() => {
 )}
                 </td>
 
-                {/* Start */}
-                <td className="whitespace-nowrap px-4 py-4">
-                  {formatTime(item.startTime)}
-                </td>
+{/* Start Time */}
+<td className="whitespace-nowrap px-4 py-4">
+  {isEditingRejected ? (
+    <input
+      type="datetime-local"
+      value={draft.startTime || ""}
+      disabled={isSubmitting}
+      onChange={(e) =>
+        setRejectedDrafts((prev) => ({
+          ...prev,
+          [item._id]: {
+            ...draft,
+            startTime: e.target.value,
+          },
+        }))
+      }
+      className={`${inputCls} w-full min-w-[220px]`}
+    />
+  ) : (
+    <span>{formatTime(item.startTime) || "—"}</span>
+  )}
+</td>
 
                 {/* Break */}
                 <td className="whitespace-nowrap px-4 py-4">
@@ -2518,10 +2604,28 @@ const mainExportRecords = useMemo(() => {
                     : "—"}
                 </td>
 
-                {/* End */}
-                <td className="whitespace-nowrap px-4 py-4">
-                  {formatTime(item.endTime)}
-                </td>
+{/* End Time */}
+<td className="whitespace-nowrap px-4 py-4">
+  {isEditingRejected ? (
+    <input
+      type="datetime-local"
+      value={draft.endTime || ""}
+      disabled={isSubmitting}
+      onChange={(e) =>
+        setRejectedDrafts((prev) => ({
+          ...prev,
+          [item._id]: {
+            ...draft,
+            endTime: e.target.value,
+          },
+        }))
+      }
+      className={`${inputCls} w-full min-w-[220px]`}
+    />
+  ) : (
+    <span>{formatTime(item.endTime) || "—"}</span>
+  )}
+</td>
 
                 {/* Working Time */}
                 <td className="whitespace-nowrap px-4 py-4 font-medium">
@@ -2599,7 +2703,7 @@ const mainExportRecords = useMemo(() => {
 
                   {isEditingRejected && (
                     <p className="mt-2 max-w-[190px] whitespace-normal text-xs text-slate-500">
-                      Update Task Type, Task, Description or Estimated Time, then click Accept.
+                      Update Task Type, Task, Description, Estimated Time, Start Time or End Time, then click Accept.
                     </p>
                   )}
                 </td>
