@@ -570,9 +570,7 @@ const Progress = () => {
     0
   );
 
-  const averageMinutes = validRecords.length
-    ? Math.round(totalMinutes / validRecords.length)
-    : 0;
+  const averageMinutes = report?.averageWorkingMinutes ?? 0;
 
   const daysAtLeast8Hours = validRecords.filter(
     (record) => Number(record.workingMinutes) >= 480
@@ -2001,7 +1999,67 @@ const handleSubmit = async (request) => {
                 </div>
               ) : (
                 <div className="min-w-[1200px]">
-                  {requests.map((request) => {
+
+  {/* Table Header */}
+  <div className="sticky top-0 z-20 flex items-center gap-4 w-full px-3 py-4 bg-slate-100 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 rounded-lg">
+
+    <div className="w-[220px] shrink-0">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Employee
+      </p>
+    </div>
+
+    <div className="w-[165px] shrink-0">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Attendance Date
+      </p>
+    </div>
+
+    <div className="w-[120px] shrink-0">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Check In
+      </p>
+    </div>
+
+    <div className="w-[120px] shrink-0">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Check Out
+      </p>
+    </div>
+
+    <div className="w-[110px] shrink-0">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Duration
+      </p>
+    </div>
+
+    <div className="flex-1 min-w-[190px]">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Employee Comment
+      </p>
+    </div>
+
+    <div className="w-[105px] shrink-0 text-center">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Status
+      </p>
+    </div>
+
+    <div className="w-10 shrink-0 text-center">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Edit
+      </p>
+    </div>
+
+    <div className="w-10 shrink-0 text-center">
+      <p className="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        Submit
+      </p>
+    </div>
+
+  </div>
+
+  {requests.map((request) => {
                     const employee = request.employeeId || {};
                     const attendance = request.attendance || {};
                     const isEditing = editingId === request._id;

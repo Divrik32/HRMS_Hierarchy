@@ -1982,30 +1982,62 @@ const mainExportRecords = useMemo(() => {
   onCancel={() => setEditing(null)}
 />
                         </td>
+<td className="whitespace-nowrap px-4 py-4">
+  <div className="flex items-center gap-2">
+    <span>{formatTime(item.startTime)}</span>
 
-                        <td className="whitespace-nowrap px-4 py-4">
-                          <div>{formatTime(item.startTime)}</div>
-                          {!locked && item.taskStatus === "Not Started" && !item.startTime && (
-                            <ActionButton label="Start" icon={<Play size={13} />} tone="emerald" busy={isBusy("start")} onClick={() => handleTaskAction(item, "start")} />
-                          )}
-                        </td>
+    {!locked && item.taskStatus === "Not Started" && !item.startTime && (
+      <ActionButton
+        label="Start"
+        icon={<Play size={13} />}
+        tone="emerald"
+        busy={isBusy("start")}
+        onClick={() => handleTaskAction(item, "start")}
+      />
+    )}
+  </div>
+</td>
 
-                        <td className="whitespace-nowrap px-4 py-4">
-                          {item.breakTime?.startTime ? formatTime(item.breakTime.startTime) : ""}
-                          {!locked && item.taskStatus === "In Progress" && !item.breakTime && (
-                            <ActionButton label="Break" icon={<Coffee size={13} />} tone="amber" busy={isBusy("break")} onClick={() => handleTaskAction(item, "break")} />
-                          )}
-                          {!locked && activeBreak && (
-                            <ActionButton label="Resume" icon={<RotateCcw size={13} />} tone="sky" busy={isBusy("resume")} onClick={() => handleTaskAction(item, "resume")} />
-                          )}
-                        </td>
+<td className="whitespace-nowrap px-4 py-4">
+  <div className="flex items-center gap-4">
+    <span>
+      {item.breakTime?.startTime
+        ? formatTime(item.breakTime.startTime)
+        : ""}
+    </span>
 
-                        <td className="whitespace-nowrap px-4 py-4">
-                          <div>{formatTime(item.endTime)}</div>
-                          {!locked && item.taskStatus === "In Progress" && !item.endTime && (
-                            <ActionButton label="End" icon={<Square size={13} />} tone="rose" busy={isBusy("end")} onClick={() => handleTaskAction(item, "end")} />
-                          )}
-                        </td>
+    {!locked && item.taskStatus === "In Progress" && !item.breakTime && (
+      <ActionButton
+        label="Break"
+        icon={<Coffee size={13} />}
+        tone="amber"
+        busy={isBusy("break")}
+        onClick={() => handleTaskAction(item, "break")}
+      />
+    )}
+{!locked && activeBreak && (
+  <ResumePlayButton
+    busy={isBusy("resume")}
+    onClick={() => handleTaskAction(item, "resume")}
+  />
+)}
+  </div>
+</td>
+<td className="whitespace-nowrap px-4 py-4">
+  <div className="flex items-center gap-2">
+    <span>{formatTime(item.endTime)}</span>
+
+    {!locked && item.taskStatus === "In Progress" && !item.endTime && (
+      <ActionButton
+        label="End"
+        icon={<Square size={13} />}
+        tone="rose"
+        busy={isBusy("end")}
+        onClick={() => handleTaskAction(item, "end")}
+      />
+    )}
+  </div>
+</td>
 
                         <td className="whitespace-nowrap px-4 py-4 font-medium">
                           {formatMinutes(item.totalCompletionTime)}
@@ -2214,32 +2246,32 @@ const mainExportRecords = useMemo(() => {
 
 {/* Break */}
 <td className="whitespace-nowrap px-4 py-3">
-  {row.breakTime?.startTime
-    ? formatTime(row.breakTime.startTime)
-    : ""}
+  <div className="flex items-center gap-4">
+    <span>
+      {row.breakTime?.startTime
+        ? formatTime(row.breakTime.startTime)
+        : ""}
+    </span>
 
-  {!isAutoRow &&
-    row.taskStatus === "In Progress" &&
-    !row.breakTime?.startTime && (
-      <ActionButton
-        label="Break"
-        icon={<Coffee size={13} />}
-        tone="amber"
-        onClick={() => handleInlineTaskAction(row, "break")}
-      />
-    )}
-
-  {!isAutoRow &&
-    row.taskStatus === "On Break" &&
-    row.breakTime?.startTime &&
-    !row.breakTime?.endTime && (
-      <ActionButton
-        label="Resume"
-        icon={<RotateCcw size={13} />}
-        tone="sky"
-        onClick={() => handleInlineTaskAction(row, "resume")}
-      />
-    )}
+    {!isAutoRow &&
+      row.taskStatus === "In Progress" &&
+      !row.breakTime?.startTime && (
+        <ActionButton
+          label="Break"
+          icon={<Coffee size={13} />}
+          tone="amber"
+          onClick={() => handleInlineTaskAction(row, "break")}
+        />
+      )}
+{!isAutoRow &&
+  row.taskStatus === "On Break" &&
+  row.breakTime?.startTime &&
+  !row.breakTime?.endTime && (
+    <ResumePlayButton
+      onClick={() => handleInlineTaskAction(row, "resume")}
+    />
+  )}
+  </div>
 </td>
 
 {/* End */}
@@ -2373,7 +2405,6 @@ const mainExportRecords = useMemo(() => {
   ) : (
     <div className="max-h-[600px] overflow-auto">
   <table className="w-full min-w-[3000px] text-left text-sm text-slate-800">
-
         <thead className="sticky top-0 z-20 bg-gradient-to-r from-rose-900 to-rose-700 text-xs uppercase tracking-wide text-white">
           <tr>
             {[
@@ -2391,9 +2422,7 @@ const mainExportRecords = useMemo(() => {
             ))}
           </tr>
         </thead>
-
         <tbody className="divide-y divide-rose-100">
-
           {rejectedTimesheets.map((item) => {
             const isEditingRejected = rejectedEditingId === item._id;
             const isSubmitting = rejectionSubmittingId === item._id;
@@ -3164,7 +3193,7 @@ const toneMap = {
   rose: "bg-rose-600 text-white hover:bg-rose-700",
 };
 
-function ActionButton({ label, icon, busy, onClick, tone = "sky" }) {
+function ActionButton({ label, icon, busy, onClick, tone = "sky", iconOnly = false }) {
   return (
     <motion.button
       type="button"
@@ -3172,13 +3201,18 @@ function ActionButton({ label, icon, busy, onClick, tone = "sky" }) {
       whileTap={{ scale: 0.96 }}
       onClick={onClick}
       disabled={busy}
+      title={label}
+      aria-label={label}
       className={`
-        mt-2 inline-flex min-h-10 min-w-[105px]
-        items-center justify-center gap-2
-        rounded-lg px-4 py-2.5
-        text-sm font-bold shadow-md
+        inline-flex items-center justify-center
+        rounded-lg font-bold shadow-md
         transition-all duration-200
         disabled:cursor-not-allowed disabled:opacity-60
+        ${
+          iconOnly
+            ? "h-9 w-9 p-0"
+            : "min-h-10 min-w-[105px] gap-2 px-4 py-2.5 text-sm"
+        }
         ${toneMap[tone]}
       `}
     >
@@ -3188,7 +3222,34 @@ function ActionButton({ label, icon, busy, onClick, tone = "sky" }) {
         icon
       )}
 
-      {busy ? "Saving..." : label}
+      {!iconOnly && (busy ? "Saving..." : label)}
+    </motion.button>
+  );
+}
+
+function ResumePlayButton({ onClick, busy }) {
+  return (
+    <motion.button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      title="Resume"
+      aria-label="Resume task"
+      whileHover={{ scale: 1.1 }}
+      whileTap={{ scale: 0.92 }}
+      className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 to-emerald-600 text-white shadow-md shadow-emerald-500/40 ring-2 ring-white transition-shadow hover:shadow-lg hover:shadow-emerald-500/60 disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {!busy && (
+        <span className="ts-anim absolute inset-0 animate-ping rounded-full bg-emerald-400/40" />
+      )}
+
+      <span className="relative">
+        {busy ? (
+          <RefreshCw size={15} className="animate-spin" />
+        ) : (
+          <Play size={15} fill="currentColor" className="ml-0.5" />
+        )}
+      </span>
     </motion.button>
   );
 }
