@@ -1609,7 +1609,8 @@ const Timesheet = () => {
 
 const OPEN_ATTENDANCE_REQUESTS_EVENT = "open-attendance-requests";
 
-const AttendanceRequests = () => {
+const AttendanceRequests = ({ employee }) => {
+  const hrName = employee?.name || "HR";
   const [originalEditValues, setOriginalEditValues] = useState({});
   const [savingId, setSavingId] = useState(null);
   const [requests, setRequests] = useState([]);
@@ -1620,11 +1621,12 @@ const AttendanceRequests = () => {
   
   const [editingId, setEditingId] = useState(null);
 
-  const [editForm, setEditForm] = useState({
-    checkIn: "",
-    checkOut: "",
-    request: "",
-  });
+const [editForm, setEditForm] = useState({
+  checkIn: "",
+  checkOut: "",
+  employeeComment: "",
+  hrComment: "",
+});
 
   const fetchRequests = async () => {
   try {
@@ -1772,77 +1774,92 @@ const handleStatusChange = (request) => {
     )
   );
 };
-const normalizeDescription = (value = "") => String(value).replace(/\s/g, "");
-const hasMeaningfulChange = normalizeDescription(editForm.request) !== normalizeDescription(originalEditValues.request);
+const hasMeaningfulChange = String(editForm.hrComment || "").trim().length > 0;
 
 /* ---------- Edit Attendance ---------- */
 const handleEdit = (request) => {
   const attendance = request.attendance || {};
 
+  const savedComment = String(request.request || "");
+  const lines = savedComment.split("\n");
+
+  let employeeComment = "";
+  let hrComment = "";
+
+  // Already saved in Employee Name: Comment / HR Name: Comment format
+  if (
+    lines.length >= 2 &&
+    /^[^:\n]+:/.test(lines[0]) &&
+    /^[^:\n]+:/.test(lines[1])
+  ) {
+    employeeComment = lines[0];
+    hrComment = lines.slice(1).join("\n").replace(/^[^:\n]+:\s*/, "");
+  } else {
+    // Original employee comment before HR has replied
+    employeeComment = `${request.employeeId?.name || "Employee"}: ${savedComment}`;
+  }
+
   const initialValues = {
     checkIn: toTimeInput(attendance.checkIn),
     checkOut: toTimeInput(attendance.checkOut),
-    request: request.request || "",
+    employeeComment,
+    hrComment,
   };
 
   setEditingId(request._id);
   setEditForm(initialValues);
-  setOriginalEditValues(initialValues);
+  setOriginalEditValues((prev) => ({
+  ...prev,
+  [request._id]: initialValues,
+}));
 };
 
-  const handleEditChange = (e) => {
-    const { name, value } = e.target;
+const handleEditChange = (e) => {
+  const { name, value } = e.target;
 
-    setEditForm((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
-  };
+  // Employee comment is never editable.
+  if (name === "employeeComment") return;
+
+  setEditForm((prev) => ({
+    ...prev,
+    [name]: value,
+  }));
+};
 
 const handleSubmit = async (request) => {
-  if (!hasMeaningfulChange) {
-    toast.error("Please make a meaningful description change.");
-    return;
-  }
-
   const attendance = request.attendance || {};
-
-  const employeeId =
-    request.employeeId?._id || request.employeeId;
-
+  const employeeId = request.employeeId?._id || request.employeeId;
   const attendanceDate = attendance.attendanceDate;
-
   if (!employeeId || !attendanceDate) {
     toast.error("Employee or attendance date is missing.");
     return;
   }
-
   try {
     setSavingId(request._id);
-
     const originalCheckIn = toTimeInput(attendance.checkIn);
     const originalCheckOut = toTimeInput(attendance.checkOut);
+    const checkInChanged = editForm.checkIn !== originalCheckIn;
+    const checkOutChanged = editForm.checkOut !== originalCheckOut;
+const hasHRComment = String(editForm.hrComment || "").trim().length > 0;
 
-    const checkInChanged =
-      editForm.checkIn !== originalCheckIn;
-
-    const checkOutChanged =
-      editForm.checkOut !== originalCheckOut;
-
+if (!checkInChanged && !checkOutChanged && !hasHRComment) {
+  toast.error("Please change Check In / Check Out time or enter an HR comment.");
+  return;
+}
     // Update attendance time only if changed
     if (checkInChanged || checkOutChanged) {
-      const payload = {
-        employeeId,
-        attendanceDate,
-      };
+const payload = {
+  employeeId,
+  date: new Date(attendanceDate).toISOString().slice(0, 10),
+};
 
-      if (checkInChanged) {
-        payload.checkIn = editForm.checkIn;
-      }
+if (checkInChanged) {
+  payload.checkInTime = editForm.checkIn;
+}
 
-      if (checkOutChanged) {
-        payload.checkOut = editForm.checkOut;
-      }
+if (checkOutChanged) {
+  payload.checkOutTime = editForm.checkOut;
+}
 
       await api.put(
         "/attendance/update-employee-time",
@@ -1851,14 +1868,11 @@ const handleSubmit = async (request) => {
     }
 
     // Meaningful description change হলে তবেই Done
-    const response = await api.patch(
-      `/attendance/attendance-request/${request._id}/status`,
-      {
-        status: "Done",
-        isSubmitted: true,
-        request: editForm.request,
-      }
-    );
+    const response = await api.patch(`/attendance/attendance-request/${request._id}/status`, {
+  status: "Done",
+  isSubmitted: true,
+  request: `${editForm.employeeComment}\n${hrName}: ${editForm.hrComment}`,
+});
 
     if (!response.data?.success) {
       throw new Error(
@@ -2047,8 +2061,15 @@ const handleSubmit = async (request) => {
                     const attendance = request.attendance || {};
                     const isEditing = editingId === request._id;
                     const originalValues = originalEditValues[request._id];
-                    const hasChanges = isEditing && originalValues && ( editForm.checkIn !== originalValues.checkIn || editForm.checkOut !== originalValues.checkOut || editForm.request !== originalValues.request);
-                    const isDone = request.status === "Done" || (isEditing && hasMeaningfulChange);
+                    const hasChanges = isEditing && originalValues && (editForm.checkIn !== originalValues.checkIn || editForm.checkOut !== originalValues.checkOut || editForm.hrComment !== originalValues.hrComment);
+                    const isDone = isEditing
+  ? Boolean(
+      (originalValues &&
+        (editForm.checkIn !== originalValues.checkIn ||
+          editForm.checkOut !== originalValues.checkOut)) ||
+      hasMeaningfulChange
+    )
+  : request.status === "Done";
                     const profilePic = employee.profilePic
                       ? employee.profilePic.startsWith("http")
                         ? employee.profilePic
@@ -2159,20 +2180,70 @@ const handleSubmit = async (request) => {
                         {/* Employee Comment */}
 
                         <div className="flex-1 min-w-[190px]">
-                          {isEditing ? (
-<textarea
-  name="request"
-  value={editForm.request}
-  onChange={handleEditChange}
-  rows={2}
-  placeholder="Enter comment..."
-  className="w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-500"
-/>
-                          ) : (
-                            <p className="text-sm text-gray-700 dark:text-gray-300 break-words">
-                              {request.request || "—"}
-                            </p>
-                          )}
+{isEditing ? (
+  <textarea
+    value={`${editForm.employeeComment}\n${hrName}: ${editForm.hrComment}`}
+    onChange={(e) => {
+      const prefix = `${editForm.employeeComment}\n${hrName}: `;
+      const value = e.target.value;
+      // Fixed employee line and HR name cannot be changed.
+      if (!value.startsWith(prefix)) {
+        return;
+      }
+
+      setEditForm((prev) => ({
+        ...prev,
+        hrComment: value.slice(prefix.length),
+      }));
+    }}
+    onClick={(e) => {
+      const prefixLength = `${editForm.employeeComment}\n${hrName}: `.length;
+
+      if (e.target.selectionStart < prefixLength) {
+        e.target.setSelectionRange(
+          prefixLength,
+          prefixLength
+        );
+      }
+    }}
+    onKeyDown={(e) => {
+      const prefixLength =
+        `${editForm.employeeComment}\n${hrName}: `.length;
+
+      const start = e.currentTarget.selectionStart;
+      const end = e.currentTarget.selectionEnd;
+
+      // Prevent editing or deleting the fixed text.
+      if (
+        (e.key === "Backspace" && start <= prefixLength) ||
+        (e.key === "Delete" && start < prefixLength) ||
+        (start < prefixLength && end > start)
+      ) {
+        e.preventDefault();
+
+        e.currentTarget.setSelectionRange(
+          prefixLength,
+          prefixLength
+        );
+      }
+    }}
+    onFocus={(e) => {
+      const prefixLength =
+        `${editForm.employeeComment}\n${hrName}: `.length;
+
+      e.target.setSelectionRange(
+        prefixLength,
+        prefixLength
+      );
+    }}
+    rows={3}
+    className="w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-500"
+  />
+) : (
+  <p className="whitespace-pre-wrap break-words text-sm text-gray-700 dark:text-gray-300">
+    {request.request || "—"}
+  </p>
+)}
                         </div>
 {/* Status Display Only */}
 
@@ -3828,7 +3899,7 @@ const HRSection = ({ employee }) => {
     <div className="space-y-5 min-w-0">
       <Header employee={employee} />
 
-      <AttendanceRequests />
+      <AttendanceRequests employee={employee} />
 
       <HRTeamOverview employee={employee} />
     </div>
