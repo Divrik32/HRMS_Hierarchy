@@ -1793,12 +1793,12 @@ const loadApprovedLeaves = useCallback(async () => {
                               <td className={cellClass}>
                                 <div className="flex items-center justify-center gap-1">
                                   <TimePill value={attendance?.checkIn} type="in" />
-                                  <EditTimeButton
+                                  {/* <EditTimeButton
                                     label="Edit Check In Time"
                                     onClick={() =>
                                       openEditModal(employee, selectedDate, attendance)
                                     }
-                                  />
+                                  /> */}
                                 </div>
                               </td>
 

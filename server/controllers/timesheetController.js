@@ -2220,19 +2220,10 @@ export const getMyTimesheetWeeklyStatus = async (req, res) => {
   }
 };
 
-
 export const respondToRejection = async (req, res) => {
   try {
     const { id } = req.params;
-
-    const {
-      response,
-      reason,
-      taskType,
-      task,
-      description,
-      estimatedTime,
-    } = req.body;
+    const { response, reason, taskType, task, description, estimatedTime, startTime, endTime } = req.body;
 
     const employeeId = getEmployeeId(req);
     const companyId = getCompanyId(req);
@@ -2364,6 +2355,31 @@ export const respondToRejection = async (req, res) => {
           message: "Estimated time must be a positive number of minutes.",
         });
       }
+      // =====================================
+// START TIME & END TIME VALIDATION
+// =====================================
+
+const parsedStartTime = new Date(startTime);
+const parsedEndTime = new Date(endTime);
+
+if (
+  !startTime ||
+  !endTime ||
+  Number.isNaN(parsedStartTime.getTime()) ||
+  Number.isNaN(parsedEndTime.getTime())
+) {
+  return res.status(400).json({
+    success: false,
+    message: "Valid start time and end time are required.",
+  });
+}
+
+if (parsedEndTime <= parsedStartTime) {
+  return res.status(400).json({
+    success: false,
+    message: "End time must be after start time.",
+  });
+}
 
       // =====================================
       // UPDATE ALL FOUR FIELDS
@@ -2373,6 +2389,8 @@ export const respondToRejection = async (req, res) => {
       timesheet.task = task;
       timesheet.description = description.trim();
       timesheet.estimatedTime = estimatedMinutes;
+      timesheet.startTime = parsedStartTime;
+      timesheet.endTime = parsedEndTime;
 
       // =====================================
       // RECALCULATE TIME / EFFICIENCY
@@ -2465,7 +2483,6 @@ export const respondToRejection = async (req, res) => {
     });
   }
 };
-
 
 export const syncCompletedDrafts = async (req, res) => {
   try {

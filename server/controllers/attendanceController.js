@@ -989,8 +989,11 @@ export const getLast18DaysWorkingReport = async (req, res) => {
       });
     }
 
-    // Get attendance records where check-in exists.
-    // Null check-in records will NOT be included.
+    // =====================================================
+    // GRAPH: GET LATEST 18 ATTENDANCE RECORDS
+    // Today's attendance is included.
+    // =====================================================
+
     const attendanceRecords = await Attendance.find({
       employeeId: employee._id,
       companyId,
@@ -1011,6 +1014,10 @@ export const getLast18DaysWorkingReport = async (req, res) => {
     // India current date
     const today = getTodayDate();
 
+    // =====================================================
+    // GRAPH RECORD CALCULATIONS
+    // =====================================================
+
     const records = attendanceRecords.map((attendance) => {
       const checkIn = attendance.checkIn
         ? new Date(attendance.checkIn)
@@ -1023,44 +1030,46 @@ export const getLast18DaysWorkingReport = async (req, res) => {
       let workingMinutes = null;
       let isRunning = false;
 
-const TIFFIN_BREAK_MINUTES = 45;
+      const TIFFIN_BREAK_MINUTES = 45;
 
-if (checkIn && checkOut) {
-  const totalMinutes = Math.floor(
-    (checkOut.getTime() - checkIn.getTime()) / 60000
-  );
+      if (checkIn && checkOut) {
+        const totalMinutes = Math.floor(
+          (checkOut.getTime() - checkIn.getTime()) / 60000
+        );
 
-  workingMinutes = Math.max(
-    0,
-    totalMinutes - TIFFIN_BREAK_MINUTES
-  );
-}
+        workingMinutes = Math.max(
+          0,
+          totalMinutes - TIFFIN_BREAK_MINUTES
+        );
+      }
 
-// Today's attendance is still running
-else if (
-  checkIn &&
-  !checkOut &&
-  attendance.attendanceDate === today
-) {
-  const totalMinutes = Math.floor(
-    (now.getTime() - checkIn.getTime()) / 60000
-  );
+      // Today's attendance is still running
+      else if (
+        checkIn &&
+        !checkOut &&
+        attendance.attendanceDate === today
+      ) {
+        const totalMinutes = Math.floor(
+          (now.getTime() - checkIn.getTime()) / 60000
+        );
 
-  workingMinutes = Math.max(
-    0,
-    totalMinutes - TIFFIN_BREAK_MINUTES
-  );
+        workingMinutes = Math.max(
+          0,
+          totalMinutes - TIFFIN_BREAK_MINUTES
+        );
 
-  isRunning = true;
-}
+        isRunning = true;
+      }
 
-      const hours = workingMinutes !== null
-        ? Math.floor(workingMinutes / 60)
-        : null;
+      const hours =
+        workingMinutes !== null
+          ? Math.floor(workingMinutes / 60)
+          : null;
 
-      const minutes = workingMinutes !== null
-        ? workingMinutes % 60
-        : null;
+      const minutes =
+        workingMinutes !== null
+          ? workingMinutes % 60
+          : null;
 
       return {
         attendanceId: attendance._id,
@@ -1068,12 +1077,14 @@ else if (
         checkIn,
         checkOut,
         workingMinutes,
-        workingHours: workingMinutes !== null
-          ? `${hours}h ${String(minutes).padStart(2, "0")}m`
-          : null,
-        decimalHours: workingMinutes !== null
-          ? Number((workingMinutes / 60).toFixed(2))
-          : null,
+        workingHours:
+          workingMinutes !== null
+            ? `${hours}h ${String(minutes).padStart(2, "0")}m`
+            : null,
+        decimalHours:
+          workingMinutes !== null
+            ? Number((workingMinutes / 60).toFixed(2))
+            : null,
         isRunning,
         status: isRunning
           ? "Running"
@@ -1086,7 +1097,10 @@ else if (
     // Reverse so the graph shows oldest → newest
     records.reverse();
 
-    // Summary calculations
+    // =====================================================
+    // EXISTING SUMMARY CALCULATIONS
+    // =====================================================
+
     const completedRecords = records.filter(
       (record) => record.workingMinutes !== null
     );
@@ -1096,12 +1110,93 @@ else if (
       0
     );
 
-    const averageWorkingMinutes =
-      completedRecords.length > 0
-        ? Math.round(
-            totalWorkingMinutes / completedRecords.length
-          )
-        : 0;
+// =====================================================
+// DAILY AVERAGE
+//
+// Today is COMPLETELY excluded until checkout.
+// After checkout, today can be included.
+// Always fetch the latest 18 COMPLETED records.
+// =====================================================
+
+// Check whether today's attendance has been checked out
+const todayAttendance = await Attendance.findOne({
+  employeeId: employee._id,
+  companyId,
+  attendanceDate: today,
+})
+  .select("checkOut")
+  .lean();
+
+const isTodayCheckedOut = Boolean(todayAttendance?.checkOut);
+
+// Build query
+const dailyAverageQuery = {
+  employeeId: employee._id,
+  companyId,
+
+  checkIn: {
+    $ne: null,
+    $exists: true,
+  },
+
+  // Only completed attendance records
+  checkOut: {
+    $ne: null,
+    $exists: true,
+  },
+};
+
+// If today is NOT checked out, exclude today's date completely.
+// If today IS checked out, today's record can be included.
+if (!isTodayCheckedOut) {
+  dailyAverageQuery.attendanceDate = {
+    $ne: today,
+  };
+}
+
+// IMPORTANT:
+// Filter completed records in MongoDB BEFORE applying limit(18).
+const dailyAverageRecords = await Attendance.find(
+  dailyAverageQuery
+)
+  .sort({
+    attendanceDate: -1,
+    checkIn: -1,
+  })
+  .limit(18)
+  .lean();
+
+// Calculate total working minutes
+const dailyAverageTotalMinutes = dailyAverageRecords.reduce(
+  (total, record) => {
+    const checkIn = new Date(record.checkIn);
+    const checkOut = new Date(record.checkOut);
+
+    const totalMinutes = Math.floor(
+      (checkOut.getTime() - checkIn.getTime()) / 60000
+    );
+
+    const workingMinutes = Math.max(
+      0,
+      totalMinutes - 45
+    );
+
+    return total + workingMinutes;
+  },
+  0
+);
+
+// Calculate average
+const averageWorkingMinutes =
+  dailyAverageRecords.length > 0
+    ? Math.round(
+        dailyAverageTotalMinutes / dailyAverageRecords.length
+      )
+    : 0;
+
+    // =====================================================
+    // EXISTING CALCULATIONS UNCHANGED
+    // =====================================================
 
     const daysAtLeast8Hours = completedRecords.filter(
       (record) => record.workingMinutes >= 480
@@ -1120,6 +1215,7 @@ else if (
 
     return res.status(200).json({
       success: true,
+
       employee: {
         _id: employee._id,
         name: employee.name,
@@ -1141,6 +1237,7 @@ else if (
 
       targetHours: 8,
 
+      // All latest 18 records remain available for the graph.
       records,
     });
   } catch (error) {

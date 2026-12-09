@@ -18,6 +18,7 @@ import {
   getMyTimesheetWeeklyStatus,
   respondToRejection,
   getLastWeekEmployeeWorkSummary,
+  saveCompletedDraftForAutoSync,
 } from "../controllers/timesheetController.js";
 
 import employeeOrSuperAdminAuth from "../middleware/employeeOrSuperAdminAuth.js";
@@ -156,6 +157,13 @@ router.get(
   "/my-weekly-status",
   employeeAuth,
   getMyTimesheetWeeklyStatus
+);
+
+// Employee: Backup completed drafts for midnight auto-save
+router.post(
+  "/save-completed-draft",
+  employeeAuth,
+  saveCompletedDraftForAutoSync
 );
 
 router.patch("/:id/respond-to-rejection", employeeAuth, respondToRejection);
