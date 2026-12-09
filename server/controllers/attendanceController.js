@@ -1893,7 +1893,6 @@ export const getMonthlyDailyAttendancePercentage = async (req, res) => {
 // HR / HEAD RECRUITER / SUPER ADMIN ONLY
 // =====================================================
 
-
 export const getTodayDepartmentAttendancePercentage = async (req, res) => {
   try {
     const companyId = getCompanyId(req);
@@ -1980,8 +1979,8 @@ export const getTodayDepartmentAttendancePercentage = async (req, res) => {
       return hour * 60 + minute;
     };
 
-    // Late cutoff: After 10:30 AM IST
-    const lateCutoffMinutes = 10 * 60 + 30;
+    // Late cutoff: After 10:15 AM IST
+    const lateCutoffMinutes = 10 * 60 + 15;
 
     // Unique employee IDs who checked in
     const presentEmployeeIds = new Set(

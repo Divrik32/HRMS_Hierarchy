@@ -50,7 +50,35 @@ const [profileForm, setProfileForm] = useState({
   const [uploadingDocuments, setUploadingDocuments] = useState(false);
   const [savingProfilePic, setSavingProfilePic] = useState(false);
   const [deletingDocumentId, setDeletingDocumentId] = useState(null);
+  const handleDocumentDownload = async (doc) => {
+  try {
+    const serverUrl = api.defaults.baseURL?.replace(/\/api\/?$/, "");
+    const documentUrl = doc.filePath?.startsWith("http")
+      ? doc.filePath
+      : `${serverUrl}/uploads/${doc.filePath}`;
 
+    const response = await api.get(documentUrl, {
+      responseType: "blob",
+    });
+
+    const blobUrl = window.URL.createObjectURL(
+      new Blob([response.data])
+    );
+
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = doc.originalName || doc.filePath || "document";
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    window.URL.revokeObjectURL(blobUrl);
+  } catch (error) {
+    console.error("Document download failed:", error);
+    alert("Document download failed.");
+  }
+};
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: "",
     newPassword: "",
@@ -1030,7 +1058,8 @@ const handleSaveProfileDetails = async () => {
                 const documentUrl = doc.filePath?.startsWith("http")
                   ? doc.filePath
                   : `${serverUrl}/uploads/${doc.filePath}`;
-
+console.log("Document filePath:", doc.filePath);
+console.log("Document URL:", documentUrl);
                 return (
                   <div
                     key={doc._id}
@@ -1068,17 +1097,14 @@ const handleSaveProfileDetails = async () => {
                         <Eye size={19} />
                         View
                       </a>
-
-                      <a
-                        href={documentUrl}
-                        download={doc.originalName || "document"}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 hover:text-emerald-800"
-                      >
-                        <Download size={19} />
-                        Download
-                      </a>
+<button
+  type="button"
+  onClick={() => handleDocumentDownload(doc)}
+  className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 hover:text-emerald-800"
+>
+  <Download size={19} />
+  Download
+</button>
 
                       <button
                         type="button"

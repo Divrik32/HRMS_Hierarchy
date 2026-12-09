@@ -1772,30 +1772,23 @@ const handleStatusChange = (request) => {
     )
   );
 };
+const normalizeDescription = (value = "") => String(value).replace(/\s/g, "");
+const hasMeaningfulChange = normalizeDescription(editForm.request) !== normalizeDescription(originalEditValues.request);
 
-  /* ---------- Edit Attendance ---------- */
+/* ---------- Edit Attendance ---------- */
+const handleEdit = (request) => {
+  const attendance = request.attendance || {};
 
-  const handleEdit = (request) => {
-    // Attendance details must be supplied by the API
-    const attendance = request.attendance || {};
-
-    setEditingId(request._id);
-
-setEditForm({
-  checkIn: toTimeInput(attendance.checkIn),
-  checkOut: toTimeInput(attendance.checkOut),
-  request: request.request || "",
-});
-
-setOriginalEditValues((prev) => ({
-  ...prev,
-  [request._id]: {
+  const initialValues = {
     checkIn: toTimeInput(attendance.checkIn),
     checkOut: toTimeInput(attendance.checkOut),
     request: request.request || "",
-  },
-}));
   };
+
+  setEditingId(request._id);
+  setEditForm(initialValues);
+  setOriginalEditValues(initialValues);
+};
 
   const handleEditChange = (e) => {
     const { name, value } = e.target;
@@ -1807,64 +1800,58 @@ setOriginalEditValues((prev) => ({
   };
 
 const handleSubmit = async (request) => {
+  if (!hasMeaningfulChange) {
+    toast.error("Please make a meaningful description change.");
+    return;
+  }
+
+  const attendance = request.attendance || {};
+
+  const employeeId =
+    request.employeeId?._id || request.employeeId;
+
+  const attendanceDate = attendance.attendanceDate;
+
+  if (!employeeId || !attendanceDate) {
+    toast.error("Employee or attendance date is missing.");
+    return;
+  }
+
   try {
-    const employeeId =
-      request.employeeId?._id || request.employeeId;
-
-    if (!employeeId) {
-      toast.error("Employee information not found.");
-      return;
-    }
-
-    if (!request.attendanceDate) {
-      toast.error("Attendance date not found.");
-      return;
-    }
-
-    // Original values when HR opened edit
-    const original = originalEditValues?.[request._id] || {};
-
-    // Check whether attendance times were actually changed
-    const checkInChanged =
-      (editForm.checkIn || "") !== (original.checkIn || "");
-
-    const checkOutChanged =
-      (editForm.checkOut || "") !== (original.checkOut || "");
-
-    const timesChanged = checkInChanged || checkOutChanged;
-
     setSavingId(request._id);
 
-    // 1. Update attendance ONLY when Check In / Check Out changed
-    if (timesChanged) {
+    const originalCheckIn = toTimeInput(attendance.checkIn);
+    const originalCheckOut = toTimeInput(attendance.checkOut);
+
+    const checkInChanged =
+      editForm.checkIn !== originalCheckIn;
+
+    const checkOutChanged =
+      editForm.checkOut !== originalCheckOut;
+
+    // Update attendance time only if changed
+    if (checkInChanged || checkOutChanged) {
       const payload = {
         employeeId,
-        date: request.attendanceDate,
+        attendanceDate,
       };
 
       if (checkInChanged) {
-        payload.checkInTime = editForm.checkIn;
+        payload.checkIn = editForm.checkIn;
       }
 
       if (checkOutChanged) {
-        payload.checkOutTime = editForm.checkOut;
+        payload.checkOut = editForm.checkOut;
       }
 
-      const attendanceResponse = await api.put(
+      await api.put(
         "/attendance/update-employee-time",
         payload
       );
-
-      if (!attendanceResponse.data?.success) {
-        throw new Error(
-          attendanceResponse.data?.message ||
-            "Failed to update attendance."
-        );
-      }
     }
 
-    // 3. Submit request (even when no attendance time was changed)
-    const statusResponse = await api.patch(
+    // Meaningful description change হলে তবেই Done
+    const response = await api.patch(
       `/attendance/attendance-request/${request._id}/status`,
       {
         status: "Done",
@@ -1873,21 +1860,18 @@ const handleSubmit = async (request) => {
       }
     );
 
-    if (!statusResponse.data?.success) {
+    if (!response.data?.success) {
       throw new Error(
-        statusResponse.data?.message ||
-          "Failed to submit attendance request."
+        response.data?.message || "Failed to submit request."
       );
     }
 
-    // 4. Remove submitted request from list
     setRequests((prev) =>
       prev.filter((item) => item._id !== request._id)
     );
 
     setEditingId(null);
-
-    setEditForm({
+    setOriginalEditValues({
       checkIn: "",
       checkOut: "",
       request: "",
@@ -1904,7 +1888,6 @@ const handleSubmit = async (request) => {
     setSavingId(null);
   }
 };
-
 
   return (
     <>
@@ -2065,7 +2048,7 @@ const handleSubmit = async (request) => {
                     const isEditing = editingId === request._id;
                     const originalValues = originalEditValues[request._id];
                     const hasChanges = isEditing && originalValues && ( editForm.checkIn !== originalValues.checkIn || editForm.checkOut !== originalValues.checkOut || editForm.request !== originalValues.request);
-                    const isDone = hasChanges ? true : (request.selectedStatus ?? request.status) === "Done";
+                    const isDone = request.status === "Done" || (isEditing && hasMeaningfulChange);
                     const profilePic = employee.profilePic
                       ? employee.profilePic.startsWith("http")
                         ? employee.profilePic
@@ -2177,55 +2160,46 @@ const handleSubmit = async (request) => {
 
                         <div className="flex-1 min-w-[190px]">
                           {isEditing ? (
-                            <textarea
-                              name="request"
-                              value={editForm.request}
-                              onChange={handleEditChange}
-                              rows={2}
-                              placeholder="Enter comment..."
-                              className="w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-500"
-                            />
+<textarea
+  name="request"
+  value={editForm.request}
+  onChange={handleEditChange}
+  rows={2}
+  placeholder="Enter comment..."
+  className="w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-500"
+/>
                           ) : (
                             <p className="text-sm text-gray-700 dark:text-gray-300 break-words">
                               {request.request || "—"}
                             </p>
                           )}
                         </div>
+{/* Status Display Only */}
 
-                        {/* Status Toggle */}
+<div className="w-[105px] shrink-0 flex justify-center">
+  <div
+    role="status"
+    className={`relative inline-flex h-7 w-[90px] items-center rounded-full px-2 ${
+      isDone
+        ? "bg-green-500"
+        : "bg-gray-400 dark:bg-gray-600"
+    }`}
+  >
+    <span
+      className={`absolute text-[11px] font-semibold text-white ${
+        isDone ? "left-2" : "right-2"
+      }`}
+    >
+      {isDone ? "Done" : "Pending"}
+    </span>
 
-                        <div className="w-[105px] shrink-0 flex justify-center">
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={isDone}
-                            disabled={updatingId === request._id}
-                            onClick={() => handleStatusChange(request)}
-                            className={`relative inline-flex h-7 w-[90px] items-center rounded-full px-2 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed ${
-                              isDone
-                                ? "bg-green-500"
-                                : "bg-gray-400 dark:bg-gray-600"
-                            }`}
-                          >
-                            <span
-                              className={`absolute text-[11px] font-semibold text-white ${
-                                isDone ? "left-2" : "right-2"
-                              }`}
-                            >
-                              {updatingId === request._id
-                                ? "Updating..."
-                                : isDone
-                                ? "Done"
-                                : "Pending"}
-                            </span>
-
-                            <span
-                              className={`absolute h-5 w-5 rounded-full bg-white shadow transition-all duration-200 ${
-                                isDone ? "right-1" : "left-1"
-                              }`}
-                            />
-                          </button>
-                        </div>
+    <span
+      className={`absolute h-5 w-5 rounded-full bg-white shadow ${
+        isDone ? "right-1" : "left-1"
+      }`}
+    />
+  </div>
+</div>
 
                         {/* Edit Button */}
 
