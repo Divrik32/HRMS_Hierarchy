@@ -18,6 +18,7 @@ import {
   addInlineRowDraft,
   updateInlineRowDraft,
   removeInlineRowDraft,
+  removeUnstartedInlineRows,
   selectInlineRows,
   selectInProgressTimesheetData,
 } from "../../redux/slices/timesheetSlice";
@@ -344,6 +345,20 @@ const loadData = useCallback(async () => {
   useEffect(() => {
     loadData();
   }, [loadData]);
+  // =============================================
+// REMOVE INLINE ROWS WITHOUT START TIME
+// ON PAGE REFRESH
+// =============================================
+
+useEffect(() => {
+  if (!employeeScopeKey) return;
+
+  dispatch(
+    removeUnstartedInlineRows({
+      scopeKey: employeeScopeKey,
+    })
+  );
+}, [dispatch, employeeScopeKey]);
   // =============================================
 // AUTO BACKUP ALL COMPLETED REDUX DRAFTS
 // =============================================

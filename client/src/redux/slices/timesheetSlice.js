@@ -193,6 +193,27 @@ const timesheetSlice = createSlice({
     },
 
     // =====================================
+    // REMOVE INLINE ROWS WITHOUT START TIME
+    // =====================================
+
+    removeUnstartedInlineRows: (state, action) => {
+      const { scopeKey } = action.payload;
+
+      if (!scopeKey) return;
+
+      state.inlineRowsByScope[scopeKey] = getInlineRows(
+        state,
+        scopeKey
+      ).filter((row) => {
+        return (
+          row.startTime !== null &&
+          row.startTime !== undefined &&
+          String(row.startTime).trim() !== ""
+        );
+      });
+    },
+
+    // =====================================
     // REMOVE SAVED INLINE ROWS
     // =====================================
 
@@ -258,6 +279,7 @@ export const {
   removeInlineRowDraft,
   removeAllInlineRows,
   removeSavedInlineRows,
+  removeUnstartedInlineRows,
 
   removeSavedCompletedTimesheets,
 } = timesheetSlice.actions;
