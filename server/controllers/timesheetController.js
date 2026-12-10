@@ -3317,3 +3317,56 @@ export const saveCompletedDraftForAutoSync = async (
     });
   }
 };
+
+export const deleteTimesheet = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const employeeId =
+      req.user?._id ||
+      req.user?.employeeId ||
+      req.user?.id;
+
+    const companyId = req.user?.companyId;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid timesheet ID.",
+      });
+    }
+
+    if (!employeeId || !companyId) {
+      return res.status(401).json({
+        success: false,
+        message: "Employee authentication required.",
+      });
+    }
+
+    const deletedTimesheet = await Timesheet.findOneAndDelete({
+      _id: id,
+      employeeId,
+      companyId,
+    });
+
+    if (!deletedTimesheet) {
+      return res.status(404).json({
+        success: false,
+        message: "Timesheet not found or you are not authorized to delete it.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Timesheet deleted successfully.",
+      deletedTimesheetId: deletedTimesheet._id,
+    });
+  } catch (error) {
+    console.error("Delete Timesheet Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to delete timesheet.",
+    });
+  }
+};

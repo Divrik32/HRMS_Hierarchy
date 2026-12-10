@@ -257,7 +257,7 @@ const burstGlitter = (el) => {
 const headings = [
   "Date", "Task Type", "Project", "Task / Module", "Description", "Estimated",
   "Start", "Break", "End", "Working Time", "Efficiency",
-  "Task Status", "Action"
+  "Task Status"
 ];
 
 const filters = ["All", "Pending", "Updated Pending", "Approved", "Rejected"];
@@ -1184,7 +1184,11 @@ if (action === "start") {
 };
 
 const handleDeleteTimesheet = async (item) => {
-  const isDraft = Boolean(item.clientTimesheetId);
+  const isDraft =
+  Boolean(item.clientTimesheetId) &&
+  !["Pending", "Approved", "Rejected"].includes(
+    item.approvalStatus
+  );
 
   const confirmed = window.confirm(
     "Are you sure you want to delete this timesheet?"
@@ -2730,51 +2734,67 @@ const mainExportRecords = useMemo(() => {
                   </div>
                 </td>
 
-                {/* Action */}
-                <td className="whitespace-nowrap px-4 py-4">
-                  <div className="flex items-center gap-2">
 
-                    <button
-                      type="button"
-                      onClick={() => handleRejectedAccept(item)}
-                      disabled={isSubmitting}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isSubmitting ? (
-                        <RefreshCw size={13} className="animate-spin" />
-                      ) : (
-                        <CheckCircle2 size={13} />
-                      )}
-                      Accept
-                    </button>
+{/* Action */}
+<td className="whitespace-nowrap px-4 py-4">
+  <div className="flex items-center gap-2">
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isEditingRejected) {
-                          setRejectedEditingId("");
-                        } else {
-                          startRejectedUpdate(item);
-                        }
-                      }}
-                      disabled={isSubmitting}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isEditingRejected ? (
-                        <X size={13} />
-                      ) : (
-                        <Pencil size={13} />
-                      )}
-                      {isEditingRejected ? "Cancel" : "Update"}
-                    </button>
-                  </div>
+    <button
+      type="button"
+      onClick={() => handleRejectedAccept(item)}
+      disabled={isSubmitting || actionId === `delete-${item._id}`}
+      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {isSubmitting ? (
+        <RefreshCw size={13} className="animate-spin" />
+      ) : (
+        <CheckCircle2 size={13} />
+      )}
+      Accept
+    </button>
 
-                  {isEditingRejected && (
-                    <p className="mt-2 max-w-[190px] whitespace-normal text-xs text-slate-500">
-                      Update Task Type, Task, Description, Estimated Time, Start Time or End Time, then click Accept.
-                    </p>
-                  )}
-                </td>
+    <button
+      type="button"
+      onClick={() => {
+        if (isEditingRejected) {
+          setRejectedEditingId("");
+        } else {
+          startRejectedUpdate(item);
+        }
+      }}
+      disabled={isSubmitting || actionId === `delete-${item._id}`}
+      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {isEditingRejected ? (
+        <X size={13} />
+      ) : (
+        <Pencil size={13} />
+      )}
+      {isEditingRejected ? "Cancel" : "Update"}
+    </button>
+
+    <button
+      type="button"
+      onClick={() => handleDeleteTimesheet(item)}
+      disabled={actionId === `delete-${item._id}` || isSubmitting}
+      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {actionId === `delete-${item._id}` ? (
+        <RefreshCw size={13} className="animate-spin" />
+      ) : (
+        <Trash2 size={13} />
+      )}
+      Delete
+    </button>
+
+  </div>
+
+  {isEditingRejected && (
+    <p className="mt-2 max-w-[190px] whitespace-normal text-xs text-slate-500">
+      Update Task Type, Task, Description, Estimated Time, Start Time or End Time, then click Accept.
+    </p>
+  )}
+</td>
 
                 {/* Comment */}
                 <td className="min-w-[280px] px-4 py-4">

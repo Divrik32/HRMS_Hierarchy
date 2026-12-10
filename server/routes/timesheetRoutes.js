@@ -19,6 +19,7 @@ import {
   respondToRejection,
   getLastWeekEmployeeWorkSummary,
   saveCompletedDraftForAutoSync,
+  deleteTimesheet,
 } from "../controllers/timesheetController.js";
 
 import employeeOrSuperAdminAuth from "../middleware/employeeOrSuperAdminAuth.js";
@@ -167,5 +168,6 @@ router.post(
 );
 
 router.patch("/:id/respond-to-rejection", employeeAuth, respondToRejection);
+router.delete("/:id", employeeAuth, deleteTimesheet);
 
 export default router;
