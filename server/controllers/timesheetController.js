@@ -1007,8 +1007,7 @@ export const auditTimesheet = async (req, res) => {
       timesheet.taskStatus !== "Completed" ||
       !timesheet.startTime ||
       !timesheet.endTime ||
-      timesheet.totalCompletionTime == null ||
-      timesheet.totalCompletionTime <= 0
+      timesheet.totalCompletionTime == null
     ) {
       return res.status(400).json({
         success: false,
