@@ -2070,15 +2070,15 @@ if (checkOutChanged) {
       hasMeaningfulChange
     )
   : request.status === "Done";
-                    const profilePic = employee.profilePic
-                      ? employee.profilePic.startsWith("http")
-                        ? employee.profilePic
-                        : `${API_BASE_URL.replace(/\/api\/?$/, "")}${
-                            employee.profilePic.startsWith("/")
-                              ? employee.profilePic
-                              : `/${employee.profilePic}`
-                          }`
-                      : null;
+
+const API_SERVER_URL =
+  import.meta.env.MODE === "production"
+    ? "https://api.hrms.wsdstech.com"
+    : "http://localhost:5003";
+
+const profilePic = employee.profilePic
+  ? `${API_SERVER_URL}/uploads/${employee.profilePic}`
+  : null;
 
                     const initials = (employee.name || "NA")
                       .trim()
