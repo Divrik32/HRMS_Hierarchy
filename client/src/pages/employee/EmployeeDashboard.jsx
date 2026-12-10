@@ -2130,7 +2130,7 @@ if (checkOutChanged) {
                         </div>
 
                         {/* Check In */}
-
+                        
                         <div className="w-[120px] shrink-0">
                           {isEditing ? (
                             <input
@@ -3506,7 +3506,7 @@ const HRTeamOverview = ({ employee }) => {
         );
 
         // Absent employees: after 12 PM only
-        const isAfterNoon = getISTMinutes() >= 12 * 60;
+        const isAfterNoon = getISTMinutes() >= 10 * 60 + 15
 
         const absentEmployees = isAfterNoon
           ? activeEmployees.filter((item) => {

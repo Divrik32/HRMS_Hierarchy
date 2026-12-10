@@ -37,6 +37,21 @@ const blankInline = {
   idleHours: "0",
   idleMinutes: "0",
 };
+const isBlankInlineRow = (row) => {
+  const form = row?.form || {};
+
+  return (
+    (form.taskType || "Project") === "Project" &&
+    !String(form.projectId || "").trim() &&
+    (form.task || "Development") === "Development" &&
+    !String(form.description || "").trim() &&
+    Number(form.estimatedHours || 0) === 0 &&
+    Number(form.estimatedMinutes || 0) === 0 &&
+    Number(form.estimatedTime || 0) === 0 &&
+    Number(form.idleHours || 0) === 0 &&
+    Number(form.idleMinutes || 0) === 0
+  );
+};
 
 const IST = "Asia/Kolkata";
 const getTodayIST = () =>
@@ -430,10 +445,19 @@ const createInlineRow = () => ({
   }),
 });
 
-
 const addInlineRow = () => {
   if (!employeeScopeKey) {
     toast.error("Employee information not loaded.");
+    return;
+  }
+
+  // Check whether a blank row already exists.
+  const hasBlankRow =
+    inlineRows.some(isBlankInlineRow) ||
+    (!hideAutoInlineRow && !inlineRows.some(isBlankInlineRow));
+
+  if (hasBlankRow) {
+    toast.info("A blank row is already available.");
     return;
   }
 
@@ -631,7 +655,7 @@ const updateInlineIdleTime = (rowId, key, value, row) => {
 
 const removeInlineRow = (rowId) => {
   if (rowId === "auto-inline-row") {
-    setHideAutoInlineRow(true);
+    setHideAutoInlineRow(false);
     return;
   }
 
@@ -643,6 +667,9 @@ const removeInlineRow = (rowId) => {
       rowId,
     })
   );
+
+  // Keep one blank row available.
+  setHideAutoInlineRow(false);
 };
 
 const inProgressTasks = useSelector((state) =>
@@ -1471,25 +1498,23 @@ const handleRejectedAccept = async (item) => {
 }, [timesheets]);
 
 const displayedInlineRows = useMemo(() => {
-  // Inline row থাকলে শুধু existing rows দেখাবে
-  if (inlineRows.length > 0) {
-    return inlineRows;
+  const rows = [...inlineRows];
+
+  const hasBlankRow = rows.some(isBlankInlineRow);
+
+  // Show one virtual blank row if no blank row exists
+  // and the auto row has not been hidden by editing.
+  if (!hasBlankRow && !hideAutoInlineRow) {
+    rows.push({
+      id: "auto-inline-row",
+      form: { ...blankInline },
+      dateTime: new Date().toLocaleString("en-IN", {
+        timeZone: IST,
+      }),
+    });
   }
 
-  // কোনো inline row না থাকলে একটি blank row দেখাবে
-  if (!hideAutoInlineRow) {
-    return [
-      {
-        id: "auto-inline-row",
-        form: { ...blankInline },
-        dateTime: new Date().toLocaleString("en-IN", {
-          timeZone: IST,
-        }),
-      },
-    ];
-  }
-
-  return [];
+  return rows;
 }, [inlineRows, hideAutoInlineRow]);
 
   /* ---------- derived ---------- */

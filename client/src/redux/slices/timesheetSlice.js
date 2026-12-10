@@ -192,26 +192,39 @@ const timesheetSlice = createSlice({
       state.inlineRowsByScope[scopeKey] = [];
     },
 
-    // =====================================
-    // REMOVE INLINE ROWS WITHOUT START TIME
-    // =====================================
 
-    removeUnstartedInlineRows: (state, action) => {
-      const { scopeKey } = action.payload;
+// =====================================
+// REMOVE UNSTARTED ROWS AND KEEP ONE BLANK ROW
+// =====================================
 
-      if (!scopeKey) return;
+removeUnstartedInlineRows: (state, action) => {
+  const { scopeKey } = action.payload;
 
-      state.inlineRowsByScope[scopeKey] = getInlineRows(
-        state,
-        scopeKey
-      ).filter((row) => {
-        return (
-          row.startTime !== null &&
-          row.startTime !== undefined &&
-          String(row.startTime).trim() !== ""
-        );
-      });
-    },
+  if (!scopeKey) return;
+
+  const rows = getInlineRows(state, scopeKey);
+
+  // Keep only rows that have already started.
+  const startedRows = rows.filter(
+    (row) =>
+      row.startTime !== null &&
+      row.startTime !== undefined &&
+      String(row.startTime).trim() !== ""
+  );
+
+  // Keep one existing blank row if available.
+  const blankRow = rows.find(
+    (row) =>
+      !row.startTime &&
+      row.id === "auto-inline-row"
+  );
+
+  state.inlineRowsByScope[scopeKey] = [
+    ...startedRows,
+    ...(blankRow ? [blankRow] : []),
+  ];
+},
+
 
     // =====================================
     // REMOVE SAVED INLINE ROWS
