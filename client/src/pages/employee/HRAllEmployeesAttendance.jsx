@@ -1365,7 +1365,7 @@ const loadApprovedLeaves = useCallback(async () => {
   const inputClass =
     "w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
 
-  const cellClass = "border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60";
+  const cellClass = "border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50";
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
@@ -1750,7 +1750,7 @@ const loadApprovedLeaves = useCallback(async () => {
                               key={`${employee?._id || index}-${index}`}
                               className="group"
                             >
-                              <td className="sticky left-0 z-10 border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50/60">
+                              <td className="sticky left-0 z-10 border-b border-slate-100 bg-white px-5 py-3.5 group-hover:bg-blue-50">
                                 <div className="flex items-center gap-3">
                                   <Avatar name={employee?.name} />
                                   <div className="min-w-0">
