@@ -26,7 +26,7 @@ import { startLeaveAccrualJob } from "./jobs/leaveAccrualJob.js";
 import { createPersonalProjectsForAllCompanies } from "./scripts/createPersonalProjects.js";
 import { seedLastWeekTimesheets } from "./scripts/seedLastWeekTimesheets.js";
 import { startCompletedTimesheetAutoSaveJob } from "./jobs/completedTimesheetAutoSaveJob.js";
-import { startTimesheetEscalationCron } from "./services/timesheetEscalationCron.js";
+import { startTimesheetEscalationCron } from "./jobs/timesheetEscalationCron.js";
 dotenv.config();
 
 dns.setServers(["1.1.1.1", "8.8.8.8"]);
