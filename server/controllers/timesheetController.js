@@ -3371,30 +3371,33 @@ export const deleteTimesheet = async (req, res) => {
   }
 };
 
-
 export const getEscalatedTimesheets = async (req, res) => {
   try {
-    // employeeAuth middleware থেকে logged-in employee identify করো.
-    // নিচের req.employeeId ধরে নেওয়া হয়েছে middleware এই field সেট করে।
-    const loggedInEmployee = await Employee.findOne({
-      _id: req.employeeId,
-    }).select("roleId companyId");
+    // Logged-in employee details from employeeAuth middleware
+    const { id, companyId, roleId } = req.user;
 
-    if (!loggedInEmployee) {
-      return res.status(404).json({
+    if (!id || !companyId || !roleId) {
+      return res.status(401).json({
         success: false,
-        message: "Employee not found",
+        message: "Invalid employee authentication data.",
       });
     }
 
+    // Fetch escalated pending timesheets assigned to this employee's role
     const timesheets = await Timesheet.find({
-      companyId: loggedInEmployee.companyId,
+      companyId,
       isEscalated: true,
-      escalatedToRoleId: loggedInEmployee.roleId,
+      escalatedToRoleId: roleId,
       taskStatus: "Completed",
       approvalStatus: "Pending",
     })
-      .populate("employeeId")
+      .populate({
+  path: "employeeId",
+  populate: {
+    path: "roleId",
+    select: "roleName",
+  },
+})
       .populate("projectId")
       .sort({ escalatedAt: -1 });
 

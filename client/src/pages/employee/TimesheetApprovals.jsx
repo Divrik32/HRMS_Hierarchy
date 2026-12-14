@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import gsap from "gsap";
 import {
@@ -11,6 +11,11 @@ import {
   Eye,
   X,
   CalendarDays,
+  AlertTriangle,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Users,
 } from "lucide-react";
 import api from "../../api/axios";
 import { toast } from "react-toastify";
@@ -71,6 +76,20 @@ const formatDateKey = (key) => {
     month: "short",
     year: "numeric",
   });
+};
+
+// Add / subtract days on a YYYY-MM-DD key
+const addDaysToKey = (key, days) => {
+  const date = new Date(`${key}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+
+// Monday of the week that contains the given date key (week = Mon–Sun)
+const getWeekStartKey = (key) => {
+  const date = new Date(`${key}T00:00:00Z`);
+  const diff = (date.getUTCDay() + 6) % 7;
+  return addDaysToKey(key, -diff);
 };
 
 /* Gold star burst fired from an element (used on Approve) */
@@ -137,14 +156,181 @@ const getApprovalRowClass = (item) =>
     : "bg-yellow-50 hover:bg-yellow-100";
 
 /* =========================================================
+   Employee multi-select (only employees with escalations)
+   ========================================================= */
+function EmployeeMultiSelect({ options, selectedIds, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const wrapRef = useRef(null);
+
+  // Close on outside click / Esc
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const onDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const filtered = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return options;
+    return options.filter(
+      (o) =>
+        o.name.toLowerCase().includes(term) || o.empId.toLowerCase().includes(term)
+    );
+  }, [options, query]);
+
+  const allVisibleChecked =
+    filtered.length > 0 && filtered.every((o) => selectedIds.includes(o.id));
+
+  const toggleOne = (id) => {
+    onChange(
+      selectedIds.includes(id)
+        ? selectedIds.filter((x) => x !== id)
+        : [...selectedIds, id]
+    );
+  };
+
+  const toggleAll = () => {
+    if (allVisibleChecked) {
+      const visible = new Set(filtered.map((o) => o.id));
+      onChange(selectedIds.filter((id) => !visible.has(id)));
+    } else {
+      onChange([...new Set([...selectedIds, ...filtered.map((o) => o.id)])]);
+    }
+  };
+
+  const label =
+    selectedIds.length === 0
+      ? "All people"
+      : selectedIds.length === 1
+      ? options.find((o) => o.id === selectedIds[0])?.name || "1 person selected"
+      : `${selectedIds.length} people selected`;
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={`flex h-[50px] w-full items-center justify-between gap-2 rounded-xl bg-white px-4 text-left text-sm font-semibold text-slate-800 outline-none transition focus-visible:ring-2 focus-visible:ring-amber-300 ${
+          open ? "ring-2 ring-amber-300" : "ring-1 ring-white/40"
+        }`}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <Users size={16} className="shrink-0 text-[#14506f]" />
+          <span className="truncate">{label}</span>
+        </span>
+        <ChevronDown
+          size={18}
+          className={`shrink-0 text-slate-500 transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            transition={{ duration: 0.15 }}
+            className="absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-xl bg-white shadow-[0_20px_40px_-12px_rgba(7,26,40,0.55)] ring-1 ring-slate-200"
+          >
+            {/* dropdown search */}
+            <div className="border-b border-slate-100 p-2.5">
+              <div className="relative">
+                <Search
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  autoFocus
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search people"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-800 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100"
+                />
+              </div>
+            </div>
+
+            {/* select all */}
+            <label className="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-4 py-2.5 hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={allVisibleChecked}
+                onChange={toggleAll}
+                className="h-4 w-4 rounded border-slate-300 accent-[#14506f]"
+              />
+              <span className="text-sm font-bold text-slate-800">Select all</span>
+              <span className="ml-auto text-xs text-slate-400">{filtered.length}</span>
+            </label>
+
+            {/* list */}
+            <ul role="listbox" aria-multiselectable="true" className="max-h-60 overflow-y-auto py-1">
+              {filtered.length === 0 && (
+                <li className="px-4 py-6 text-center text-sm text-slate-500">
+                  No matching employee
+                </li>
+              )}
+
+              {filtered.map((o) => {
+                const checked = selectedIds.includes(o.id);
+                return (
+                  <li key={o.id} role="option" aria-selected={checked}>
+                    <label
+                      className={`flex cursor-pointer items-center gap-3 px-4 py-2.5 transition-colors hover:bg-sky-50 ${
+                        checked ? "bg-sky-50/70" : ""
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleOne(o.id)}
+                        className="h-4 w-4 rounded border-slate-300 accent-[#14506f]"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-sm text-slate-800">
+                        {o.name}
+                      </span>
+                      <span className="shrink-0 text-xs font-medium text-slate-400">
+                        {o.empId}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/* =========================================================
    Page
    ========================================================= */
 export default function TimesheetApprovals() {
   const reduce = useReducedMotion();
 
   const today = getTodayKey();
+  const currentWeekStart = getWeekStartKey(today);
 
   const [timesheets, setTimesheets] = useState([]);
+  const [escalatedTimesheets, setEscalatedTimesheets] = useState([]);
+  const [escalatedLoading, setEscalatedLoading] = useState(false);
+  const [escalatedError, setEscalatedError] = useState("");
   const [initialLoading, setInitialLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [actionId, setActionId] = useState("");
@@ -155,8 +341,14 @@ export default function TimesheetApprovals() {
   const [startDate, setStartDate] = useState(getYesterdayKey());
   const [endDate, setEndDate] = useState(getYesterdayKey());
 
-  // Popup: selected employee id
+  // Escalated filters — blank dates mean all dates, empty selection means all people
+  const [escalatedStartDate, setEscalatedStartDate] = useState("");
+  const [escalatedEndDate, setEscalatedEndDate] = useState("");
+  const [escalatedSelectedIds, setEscalatedSelectedIds] = useState([]);
+
+  // Popup: selected employee id + which list it came from
   const [viewEmployeeId, setViewEmployeeId] = useState("");
+  const [viewIsEscalated, setViewIsEscalated] = useState(false);
 
   // Reject modal
   const [selectedTimesheet, setSelectedTimesheet] = useState(null);
@@ -182,11 +374,33 @@ export default function TimesheetApprovals() {
     }
   }, []);
 
+  const loadEscalatedTimesheets = useCallback(async () => {
+    setEscalatedLoading(true);
+    setEscalatedError("");
+
+    try {
+      const response = await api.get("/timesheets/escalated");
+      setEscalatedTimesheets(response.data?.timesheets || []);
+    } catch (err) {
+      setEscalatedError(
+        err.response?.data?.message ||
+          err.message ||
+          "Failed to load escalated timesheets."
+      );
+    } finally {
+      setEscalatedLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadApprovals();
   }, [loadApprovals]);
 
-  /* ---------- Date handlers ---------- */
+  useEffect(() => {
+    loadEscalatedTimesheets();
+  }, [loadEscalatedTimesheets]);
+
+  /* ---------- Date handlers (main list) ---------- */
   const handleStartDateChange = (value) => {
     setStartDate(value);
     if (value && endDate && value > endDate) setEndDate(value);
@@ -196,6 +410,45 @@ export default function TimesheetApprovals() {
     setEndDate(value);
     if (value && startDate && value < startDate) setStartDate(value);
   };
+
+  /* ---------- Date handlers (escalated) ---------- */
+  const handleEscalatedStartDateChange = (value) => {
+    setEscalatedStartDate(value);
+    if (value && escalatedEndDate && value > escalatedEndDate) setEscalatedEndDate(value);
+  };
+
+  const handleEscalatedEndDateChange = (value) => {
+    setEscalatedEndDate(value);
+    if (value && escalatedStartDate && value < escalatedStartDate) setEscalatedStartDate(value);
+  };
+
+  const clearEscalatedDates = () => {
+    setEscalatedStartDate("");
+    setEscalatedEndDate("");
+  };
+
+  const clearEscalatedPeople = () => setEscalatedSelectedIds([]);
+
+  /* ---------- Week (Mon–Sun) selector ---------- */
+  const applyEscalatedWeek = (mondayKey) => {
+    setEscalatedStartDate(mondayKey);
+    setEscalatedEndDate(addDaysToKey(mondayKey, 6));
+  };
+
+  const weekBase = escalatedStartDate ? getWeekStartKey(escalatedStartDate) : currentWeekStart;
+
+  const activeWeekStart =
+    escalatedStartDate &&
+    escalatedEndDate &&
+    getWeekStartKey(escalatedStartDate) === escalatedStartDate &&
+    addDaysToKey(escalatedStartDate, 6) === escalatedEndDate
+      ? escalatedStartDate
+      : "";
+
+  const canGoNextWeek = weekBase < currentWeekStart;
+
+  const shiftEscalatedWeek = (direction) =>
+    applyEscalatedWeek(addDaysToKey(weekBase, 7 * direction));
 
   /* ---------- Pending + completed timesheets in selected date range ---------- */
   const pendingInRange = useMemo(
@@ -272,17 +525,113 @@ export default function TimesheetApprovals() {
     );
   }, [employeeGroups, search]);
 
+  /* ---------- Escalated: people who actually have escalations ---------- */
+  const escalatedEmployeeOptions = useMemo(() => {
+    const map = new Map();
+
+    escalatedTimesheets.forEach((item) => {
+      const employee = typeof item.employeeId === "object" ? item.employeeId : {};
+      const id = employee?._id || String(item.employeeId || "unknown");
+
+      if (!map.has(id)) {
+        map.set(id, {
+          id,
+          name: employee?.name || "Unknown",
+          empId: employee?.empId || "—",
+        });
+      }
+    });
+
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [escalatedTimesheets]);
+
+  // Drop selections for employees who no longer have escalations
+  useEffect(() => {
+    const valid = new Set(escalatedEmployeeOptions.map((o) => o.id));
+    setEscalatedSelectedIds((prev) => {
+      const next = prev.filter((id) => valid.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [escalatedEmployeeOptions]);
+
+  /* ---------- Escalated groups (filtered by people + dates) ---------- */
+  const escalatedGroups = useMemo(() => {
+    const filtered = escalatedTimesheets.filter((item) => {
+      const dateKey = toDateKey(item.date);
+      if (!dateKey) return false;
+
+      const matchesDate =
+        (!escalatedStartDate || dateKey >= escalatedStartDate) &&
+        (!escalatedEndDate || dateKey <= escalatedEndDate);
+
+      const employee = typeof item.employeeId === "object" ? item.employeeId : {};
+      const id = employee?._id || String(item.employeeId || "unknown");
+      const matchesPeople =
+        escalatedSelectedIds.length === 0 || escalatedSelectedIds.includes(id);
+
+      return matchesDate && matchesPeople;
+    });
+
+    const map = new Map();
+
+    filtered.forEach((item) => {
+      const employee = typeof item.employeeId === "object" ? item.employeeId : {};
+      const key = employee?._id || String(item.employeeId || "unknown");
+
+      if (!map.has(key)) {
+        map.set(key, {
+          id: key,
+          employee,
+          role:
+            typeof employee?.roleId === "object" ? employee.roleId?.roleName || "—" : "—",
+          items: [],
+          isEscalated: true,
+        });
+      }
+
+      map.get(key).items.push(item);
+    });
+
+    return [...map.values()]
+      .map((group) => {
+        const items = [...group.items].sort((a, b) => new Date(a.date) - new Date(b.date));
+        const dateKeys = items.map((item) => toDateKey(item.date)).filter(Boolean);
+
+        return {
+          ...group,
+          items,
+          firstDate: dateKeys[0] || "",
+          lastDate: dateKeys[dateKeys.length - 1] || "",
+        };
+      })
+      .sort((a, b) =>
+        String(a.employee?.name || "").localeCompare(String(b.employee?.name || ""))
+      );
+  }, [escalatedTimesheets, escalatedStartDate, escalatedEndDate, escalatedSelectedIds]);
+
+  const escalatedCount = escalatedGroups.reduce((sum, g) => sum + g.items.length, 0);
+  const hasEscalatedFilters =
+    escalatedSelectedIds.length > 0 || Boolean(escalatedStartDate || escalatedEndDate);
+
   const viewGroup = useMemo(
-    () => employeeGroups.find((group) => group.id === viewEmployeeId) || null,
-    [employeeGroups, viewEmployeeId]
+    () =>
+      (viewIsEscalated ? escalatedGroups : employeeGroups).find(
+        (group) => group.id === viewEmployeeId
+      ) || null,
+    [employeeGroups, escalatedGroups, viewEmployeeId, viewIsEscalated]
   );
+
+  const openView = (id, escalated) => {
+    setViewIsEscalated(escalated);
+    setViewEmployeeId(id);
+  };
 
   // Close popup automatically when the employee has no more pending timesheets
   useEffect(() => {
-    if (viewEmployeeId && !initialLoading && !refreshing && !viewGroup) {
+    if (viewEmployeeId && !initialLoading && !refreshing && !escalatedLoading && !viewGroup) {
       setViewEmployeeId("");
     }
-  }, [viewEmployeeId, viewGroup, initialLoading, refreshing]);
+  }, [viewEmployeeId, viewGroup, initialLoading, refreshing, escalatedLoading]);
 
   // Esc closes the popup (when reject modal is not open)
   useEffect(() => {
@@ -297,75 +646,72 @@ export default function TimesheetApprovals() {
   }, [viewEmployeeId, showRejectModal]);
 
   /* ---------- Actions ---------- */
+  const handleApprove = (item, btn) => {
+    const toastId = `approve-${item._id}`;
 
-const handleApprove = (item, btn) => {
-  const toastId = `approve-${item._id}`;
+    // Prevent duplicate confirmation toasts
+    if (toast.isActive(toastId)) return;
 
-  // Prevent duplicate confirmation toasts
-  if (toast.isActive(toastId)) return;
+    toast(
+      ({ closeToast }) => (
+        <div className="min-w-[270px]">
+          <p className="mb-1 font-semibold text-slate-800">
+            Are you sure you want to approve?
+          </p>
 
-  toast(
-    ({ closeToast }) => (
-      <div className="min-w-[270px]">
-        <p className="mb-1 font-semibold text-slate-800">
-          Are you sure you want to approve?
-        </p>
+          <p className="mb-3 text-sm text-slate-600">
+            Approve the timesheet of {item.employeeId?.name || "this employee"}?
+          </p>
 
-        <p className="mb-3 text-sm text-slate-600">
-          Approve the timesheet of {item.employeeId?.name || "this employee"}?
-        </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={closeToast}
+              className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Cancel
+            </button>
 
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={closeToast}
-            className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            Cancel
-          </button>
+            <button
+              type="button"
+              onClick={async () => {
+                closeToast();
 
-          <button
-            type="button"
-            onClick={async () => {
-              closeToast();
+                burstGlitter(btn);
+                setActionId(item._id);
 
-              burstGlitter(btn);
-              setActionId(item._id);
+                try {
+                  await api.patch(`/timesheets/${item._id}/audit`, {
+                    approvalStatus: "Approved",
+                  });
 
-              try {
-                await api.patch(`/timesheets/${item._id}/audit`, {
-                  approvalStatus: "Approved",
-                });
-
-                toast.success("Timesheet approved successfully.");
-                await loadApprovals(true);
-              } catch (err) {
-                toast.error(
-                  err.response?.data?.message ||
-                    "Failed to approve timesheet."
-                );
-              } finally {
-                setActionId("");
-              }
-            }}
-            className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            Yes, Approve
-          </button>
+                  toast.success("Timesheet approved successfully.");
+                  await Promise.all([loadApprovals(true), loadEscalatedTimesheets()]);
+                } catch (err) {
+                  toast.error(
+                    err.response?.data?.message || "Failed to approve timesheet."
+                  );
+                } finally {
+                  setActionId("");
+                }
+              }}
+              className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Yes, Approve
+            </button>
+          </div>
         </div>
-      </div>
-    ),
-    {
-      toastId,
-      position: "top-center",
-      autoClose: false,
-      closeOnClick: false,
-      closeButton: false,
-      draggable: false,
-    }
-  );
-};
-
+      ),
+      {
+        toastId,
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        closeButton: false,
+        draggable: false,
+      }
+    );
+  };
 
   const openRejectModal = (item) => {
     setSelectedTimesheet(item);
@@ -398,7 +744,7 @@ const handleApprove = (item, btn) => {
 
       toast.success("Timesheet rejected.");
       closeRejectModal();
-      await loadApprovals(true);
+      await Promise.all([loadApprovals(true), loadEscalatedTimesheets()]);
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to reject timesheet.");
     } finally {
@@ -636,7 +982,7 @@ const handleApprove = (item, btn) => {
                             type="button"
                             whileHover={{ y: -1 }}
                             whileTap={{ scale: 0.95 }}
-                            onClick={() => setViewEmployeeId(group.id)}
+                            onClick={() => openView(group.id, false)}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-[#14506f] bg-white px-4 py-2 text-xs font-semibold text-[#0b2f45] shadow-sm hover:bg-sky-50"
                           >
                             <Eye size={14} />
@@ -651,6 +997,365 @@ const handleApprove = (item, btn) => {
             </div>
           )}
         </section>
+
+        {/* ================= ESCALATED TIMESHEETS =================
+            Hidden completely when there are no escalated timesheets at all */}
+        {escalatedError && escalatedTimesheets.length === 0 && (
+          <div className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800">
+            {escalatedError}
+          </div>
+        )}
+
+        {escalatedTimesheets.length > 0 && (
+          <section className="overflow-hidden rounded-3xl border border-amber-200 bg-white shadow-[0_20px_50px_-20px_rgba(180,83,9,0.35)]">
+            {/* ---- Title bar ---- */}
+            <div className="flex items-center justify-between gap-4 border-b border-amber-200 bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 px-5 py-4 sm:px-6">
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-[0_8px_18px_-6px_rgba(245,158,11,0.9)]">
+                  <AlertTriangle size={22} />
+                </div>
+                <div>
+                  <h2 className="font-serif text-xl font-bold text-[#0b2f45]">
+                    Escalated Timesheets
+                  </h2>
+                  <p className="mt-0.5 text-sm text-slate-600">
+                    {escalatedGroups.length} employee{escalatedGroups.length === 1 ? "" : "s"} with{" "}
+                    {escalatedCount} escalated timesheet{escalatedCount === 1 ? "" : "s"} waiting
+                    for your decision
+                  </p>
+                </div>
+              </div>
+
+              <span className="hidden shrink-0 items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-sm font-bold text-amber-800 shadow-sm ring-1 ring-amber-300 sm:inline-flex">
+                <span className="h-2 w-2 rounded-full bg-orange-500" />
+                {escalatedCount}
+              </span>
+            </div>
+
+            {/* ---- Filters ---- */}
+            <div className="relative bg-gradient-to-br from-[#0b2f45] via-[#14506f] to-[#2b7a9c] p-5 text-white sm:p-6">
+              <div className="grid grid-cols-1 items-start gap-x-5 gap-y-4 md:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_300px]">
+                {/* PEOPLE */}
+                <div className="min-w-0">
+                  <p className="mb-2 flex h-6 items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-200">
+                    <Users size={14} />
+                    People
+                  </p>
+                  <EmployeeMultiSelect
+                    options={escalatedEmployeeOptions}
+                    selectedIds={escalatedSelectedIds}
+                    onChange={setEscalatedSelectedIds}
+                  />
+                </div>
+
+                {/* DATE RANGE */}
+                <div className="min-w-0">
+                  <div className="mb-2 flex h-6 items-center justify-between">
+                    <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-200">
+                      <CalendarDays size={14} />
+                      Date Range
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={clearEscalatedDates}
+                      disabled={!escalatedStartDate && !escalatedEndDate}
+                      className="rounded-md px-2 py-0.5 text-xs font-semibold text-sky-100 underline-offset-2 transition hover:text-white hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline"
+                    >
+                      Clear dates
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="relative min-w-0">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+                        From
+                      </span>
+                      <input
+                        id="esc-start-date"
+                        aria-label="Start date"
+                        type="date"
+                        value={escalatedStartDate}
+                        onChange={(e) => handleEscalatedStartDateChange(e.target.value)}
+                        className="h-[50px] w-full min-w-0 rounded-xl border-0 bg-white pl-12 pr-2 text-sm text-slate-800 outline-none ring-1 ring-white/40 focus:ring-2 focus:ring-amber-300"
+                      />
+                    </div>
+
+                    <div className="relative min-w-0">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+                        To
+                      </span>
+                      <input
+                        id="esc-end-date"
+                        aria-label="End date"
+                        type="date"
+                        value={escalatedEndDate}
+                        min={escalatedStartDate || undefined}
+                        onChange={(e) => handleEscalatedEndDateChange(e.target.value)}
+                        className="h-[50px] w-full min-w-0 rounded-xl border-0 bg-white pl-9 pr-2 text-sm text-slate-800 outline-none ring-1 ring-white/40 focus:ring-2 focus:ring-amber-300"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* WEEK (Mon–Sun) */}
+                <div className="min-w-0">
+                  <div className="mb-2 flex h-6 items-center justify-between">
+                    <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-200">
+                      <CalendarDays size={14} />
+                      Week
+                    </p>
+
+                    <div className="flex gap-1.5">
+                      {[
+                        { label: "This week", key: currentWeekStart },
+                        { label: "Last week", key: addDaysToKey(currentWeekStart, -7) },
+                      ].map((chip) => {
+                        const active = activeWeekStart === chip.key;
+                        return (
+                          <button
+                            key={chip.label}
+                            type="button"
+                            onClick={() => applyEscalatedWeek(chip.key)}
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                              active
+                                ? "bg-amber-300 text-[#0b2f45]"
+                                : "bg-white/15 text-white ring-1 ring-white/30 hover:bg-white/25"
+                            }`}
+                          >
+                            {chip.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex h-[50px] items-center justify-between gap-1 rounded-xl bg-white px-1.5 ring-1 ring-white/40">
+                    <button
+                      type="button"
+                      onClick={() => shiftEscalatedWeek(-1)}
+                      aria-label="Previous week"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#14506f] transition hover:bg-sky-50"
+                    >
+                      <ChevronLeft size={18} />
+                    </button>
+
+                    <div className="min-w-0 text-center leading-tight">
+                      {activeWeekStart ? (
+                        <>
+                          <p className="truncate text-sm font-bold text-slate-800">
+                            {formatDateKey(activeWeekStart)} – {formatDateKey(addDaysToKey(activeWeekStart, 6))}
+                          </p>
+                          <p className="text-[11px] font-medium text-amber-700">
+                            {activeWeekStart === currentWeekStart ? "This week" : "Mon – Sun"}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-sm font-medium text-slate-500">Pick a Mon – Sun week</p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => shiftEscalatedWeek(1)}
+                      disabled={!canGoNextWeek}
+                      aria-label="Next week"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#14506f] transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+                    >
+                      <ChevronRight size={18} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* SELECTED PEOPLE PILLS + CLEAR */}
+              <AnimatePresence initial={false}>
+                {escalatedSelectedIds.length > 0 && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-white/15 pt-4">
+                      <AnimatePresence initial={false}>
+                        {escalatedSelectedIds.map((id) => {
+                          const person = escalatedEmployeeOptions.find((o) => o.id === id);
+                          if (!person) return null;
+                          return (
+                            <motion.span
+                              key={id}
+                              layout
+                              initial={{ opacity: 0, scale: 0.85 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={{ opacity: 0, scale: 0.85 }}
+                              transition={{ duration: 0.15 }}
+                              className="inline-flex items-center gap-2 rounded-full bg-amber-100 py-1.5 pl-3.5 pr-2 text-sm font-semibold text-amber-900 ring-1 ring-amber-300"
+                            >
+                              {person.name}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEscalatedSelectedIds((prev) => prev.filter((x) => x !== id))
+                                }
+                                aria-label={`Remove ${person.name}`}
+                                className="flex h-5 w-5 items-center justify-center rounded-full text-amber-800 transition hover:bg-amber-300/70"
+                              >
+                                <X size={13} />
+                              </button>
+                            </motion.span>
+                          );
+                        })}
+                      </AnimatePresence>
+
+                      <button
+                        type="button"
+                        onClick={clearEscalatedPeople}
+                        className="ml-auto rounded-xl border border-white/40 px-5 py-2 text-sm font-semibold text-white transition hover:bg-white/15"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <span
+                className="ts-anim absolute inset-x-0 bottom-0 h-0.5 bg-[length:200%_100%] [animation:tsGoldFlow_4s_linear_infinite]"
+                style={{
+                  backgroundImage:
+                    "linear-gradient(90deg,#b45309,#fde68a,#f59e0b,#fef3c7,#b45309)",
+                }}
+              />
+            </div>
+
+            {/* ---- Error (when data exists but a refresh failed) ---- */}
+            {escalatedError && (
+              <div className="m-5 rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800">
+                {escalatedError}
+              </div>
+            )}
+
+            {/* ---- Table / empty / loading ---- */}
+            {escalatedLoading ? (
+              <div className="flex items-center justify-center gap-3 px-5 py-16 text-slate-600">
+                <RefreshCw className="animate-spin text-amber-600" />
+                Loading escalated timesheets...
+              </div>
+            ) : escalatedGroups.length === 0 ? (
+              <div className="px-5 py-14 text-center">
+                <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                  <Search size={24} />
+                </div>
+                <h3 className="font-serif text-lg font-bold text-[#0b2f45]">
+                  No escalated timesheets match
+                </h3>
+                <p className="mx-auto mt-1 max-w-sm text-sm text-slate-600">
+                  Try a different person, week or date range
+                  {hasEscalatedFilters ? ", or clear the filters to see everything." : "."}
+                </p>
+
+                {hasEscalatedFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearEscalatedDates();
+                      clearEscalatedPeople();
+                    }}
+                    className="mt-4 inline-flex items-center gap-2 rounded-lg border border-[#14506f] bg-white px-4 py-2 text-sm font-semibold text-[#0b2f45] hover:bg-sky-50"
+                  >
+                    <X size={14} />
+                    Clear all filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-sm text-slate-800">
+                  <thead className="bg-gradient-to-r from-[#0b2f45] to-[#14506f] text-xs uppercase tracking-wide text-white">
+                    <tr>
+                      {listHeadings.map((heading) => (
+                        <th key={heading} className="whitespace-nowrap px-5 py-4 font-semibold">
+                          {heading}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+
+                  <tbody className="divide-y divide-amber-100">
+                    <AnimatePresence initial={false}>
+                      {escalatedGroups.map((group, index) => (
+                        <motion.tr
+                          key={group.id}
+                          layout="position"
+                          initial={reduce ? false : { opacity: 0, x: -16 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: 24 }}
+                          transition={{ duration: 0.35, delay: Math.min(index, 12) * 0.04 }}
+                          className="bg-orange-50/60 align-middle transition-colors hover:bg-orange-100/80"
+                        >
+                          {/* EMPLOYEE */}
+                          <td className="whitespace-nowrap px-5 py-4 shadow-[inset_4px_0_0_0_#f97316]">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-[#0b2f45] to-[#348aaf] text-white ring-2 ring-amber-300">
+                                <UserRound size={19} />
+                              </div>
+
+                              <div>
+                                <p className="font-semibold text-[#0b2f45]">
+                                  {group.employee?.name || "Unknown"}
+                                </p>
+                                <p className="text-xs text-slate-600">
+                                  {group.employee?.empId || "—"}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* ROLE */}
+                          <td className="px-5 py-4">{group.role}</td>
+
+                          {/* DATE RANGE + COUNT */}
+                          <td className="whitespace-nowrap px-5 py-4 font-medium">
+                            {group.firstDate === group.lastDate
+                              ? formatDateKey(group.firstDate)
+                              : `${formatDateKey(group.firstDate)} – ${formatDateKey(group.lastDate)}`}
+
+                            <p className="mt-0.5 text-xs font-normal text-slate-500">
+                              {group.items.length} timesheet{group.items.length === 1 ? "" : "s"}
+                            </p>
+                          </td>
+
+                          {/* STATUS */}
+                          <td className="px-5 py-4">
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-800 ring-1 ring-inset ring-orange-300">
+                              <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />
+                              Escalated
+                            </span>
+                          </td>
+
+                          {/* ACTION */}
+                          <td className="px-5 py-4">
+                            <motion.button
+                              type="button"
+                              whileHover={{ y: -1 }}
+                              whileTap={{ scale: 0.95 }}
+                              onClick={() => openView(group.id, true)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#14506f] bg-white px-4 py-2 text-xs font-semibold text-[#0b2f45] shadow-sm hover:bg-sky-50"
+                            >
+                              <Eye size={14} />
+                              View
+                            </motion.button>
+                          </td>
+                        </motion.tr>
+                      ))}
+                    </AnimatePresence>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* ================= TIMESHEETS POPUP ================= */}
         <AnimatePresence>
@@ -681,7 +1386,8 @@ const handleApprove = (item, btn) => {
                     </h2>
                     <p className="mt-1 text-sm text-sky-100">
                       {viewGroup.employee?.empId || "—"} · {viewGroup.role} ·{" "}
-                      {dateRangeLabel} · {viewGroup.items.length} pending
+                      {viewGroup.isEscalated ? "Escalated Timesheets" : dateRangeLabel}
+                      {" "}· {viewGroup.items.length} pending
                     </p>
                   </div>
 
