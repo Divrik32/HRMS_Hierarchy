@@ -62,13 +62,10 @@ const EmployeeSidebar = ({ open, employee, onLogout, setSidebarOpen }) => {
   const { employeeId: routeEmployeeId } = useParams();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-
-  const [hasTimesheetApprovalAccess, setHasTimesheetApprovalAccess] =
-    useState(false);
-  const [hasPendingLeaveApprovals, setHasPendingLeaveApprovals] =
-    useState(false);
-    const [pendingProfileRequestCount, setPendingProfileRequestCount] =
-  useState(0);
+  const [hasTimesheetApprovalAccess, setHasTimesheetApprovalAccess] = useState(false);
+  const [hasPendingLeaveApprovals, setHasPendingLeaveApprovals] = useState(false);
+  const [pendingProfileRequestCount, setPendingProfileRequestCount] = useState(0);
+  const [pendingCompOffTicketCount, setPendingCompOffTicketCount] = useState(0);
   // Which dropdown groups are expanded (multiple can be open together)
   const [expandedGroups, setExpandedGroups] = useState({});
 
@@ -205,6 +202,55 @@ useEffect(() => {
   };
 
   loadPendingProfileRequests();
+
+  return () => {
+    isMounted = false;
+  };
+}, [employeeId, isHR, pathname]);
+
+// =========================================
+// CHECK COMPANY PENDING COMP-OFF TICKETS
+// =========================================
+
+useEffect(() => {
+  let isMounted = true;
+
+  const loadPendingCompOffTickets = async () => {
+    if (!employeeId || !isHR) {
+      setPendingCompOffTicketCount(0);
+      return;
+    }
+
+    try {
+      const { data } = await api.get(
+        "/comp-off-new/company/ledgers",
+        { withCredentials: true }
+      );
+
+      const ledgers = Array.isArray(data?.data) ? data.data : [];
+
+      const totalPendingTickets = ledgers.reduce(
+        (total, ledger) =>
+          total + Number(ledger.compOffTickets?.pending || 0),
+        0
+      );
+
+      if (isMounted) {
+        setPendingCompOffTicketCount(totalPendingTickets);
+      }
+    } catch (error) {
+      console.error(
+        "Failed to load pending Comp-Off tickets:",
+        error.response?.data || error
+      );
+
+      if (isMounted) {
+        setPendingCompOffTicketCount(0);
+      }
+    }
+  };
+
+  loadPendingCompOffTickets();
 
   return () => {
     isMounted = false;
@@ -552,6 +598,12 @@ useEffect(() => {
   <NavBadge
     count={pendingProfileRequestCount}
     label="pending profile requests"
+  />
+)}
+{item.id === "tickets" && (
+  <NavBadge
+    count={pendingCompOffTicketCount}
+    label="pending Comp-Off tickets"
   />
 )}
                       </>

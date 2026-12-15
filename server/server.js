@@ -21,12 +21,14 @@ import absentRoutes from "./routes/absentRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import compOffRoutes from "./routes/compOffRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
+import compOffNewRoutes from "./routes/compOffRoutesNew.js";
 import { startWeeklyTimesheetReminderCron } from "./services/weeklyTimesheetReminder.js";
 import { startLeaveAccrualJob } from "./jobs/leaveAccrualJob.js";
 import { createPersonalProjectsForAllCompanies } from "./scripts/createPersonalProjects.js";
 import { seedLastWeekTimesheets } from "./scripts/seedLastWeekTimesheets.js";
 import { startCompletedTimesheetAutoSaveJob } from "./jobs/completedTimesheetAutoSaveJob.js";
 import { startTimesheetEscalationCron } from "./jobs/timesheetEscalationCron.js";
+import { startCompOffAutomation } from "./controllers/compOffControllerNew.js";
 dotenv.config();
 
 dns.setServers(["1.1.1.1", "8.8.8.8"]);
@@ -72,6 +74,8 @@ app.use("/api/role-hierarchy", roleHierarchyRoutes);
 app.use("/api/absent", absentRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/comp-off", compOffRoutes);
+app.use("/api/comp-off-new", compOffNewRoutes);
+
 app.use("/api/dashboard", dashboardRoutes);
 // Test route
 app.get("/", (req, res) => {
@@ -89,12 +93,14 @@ const startServer = async () => {
     // await createPersonalProjectsForAllCompanies();
     // await seedLastWeekTimesheets();
     await startLeaveAccrualJob();
-app.listen(PORT, () => {
-  console.log(`HRMS Server running on port ${PORT}`);
-  startWeeklyTimesheetReminderCron();
-  startCompletedTimesheetAutoSaveJob();
-  startTimesheetEscalationCron();
-});
+    // Start Comp-Off Automation
+    await startCompOffAutomation();
+    app.listen(PORT, () => {
+      console.log(`HRMS Server running on port ${PORT}`);
+      startWeeklyTimesheetReminderCron();
+      startCompletedTimesheetAutoSaveJob();
+      startTimesheetEscalationCron();
+    });
   } catch (error) {
     console.error("Server startup failed:", error);
     process.exit(1);

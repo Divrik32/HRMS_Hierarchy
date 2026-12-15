@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 import Company from "./Company.js";
 import EmployeeIdCounter from "./EmployeeIdCounter.js";

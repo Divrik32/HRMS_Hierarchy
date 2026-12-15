@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import gsap from "gsap";
 import {Clock3, Plus, RefreshCw, Search, Play, Square, Coffee, CheckCircle2, XCircle, Clock, Trash2, RotateCcw, Pencil, Check, X,} from "lucide-react";
@@ -153,6 +154,36 @@ const formatMinutes = (value) => {
   return `${remaining} min`;
 };
 
+const getBreakDurationMinutes = (breakTime, currentTime = Date.now()) => {
+  if (!breakTime?.startTime) return null;
+
+  const start = new Date(breakTime.startTime).getTime();
+
+  const end = breakTime.endTime
+    ? new Date(breakTime.endTime).getTime()
+    : currentTime;
+
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return null;
+  }
+
+  return Math.max(0, Math.round((end - start) / 60000));
+};
+
+const getBreakDisplayDuration = (breakTime, currentTime) => {
+  if (!breakTime?.startTime) return "—";
+  const duration = breakTime.endTime && breakTime.duration != null ? Number(breakTime.duration) : getBreakDurationMinutes(breakTime, currentTime);
+  return formatMinutes(duration);
+};
+
+const getBreakTimeRange = (breakTime) => {
+  if (!breakTime?.startTime) return "";
+  const start = formatTime(breakTime.startTime);
+  if (!breakTime.endTime) return start;
+  const end = formatTime(breakTime.endTime);
+  return `${start} to ${end}`;
+};
+
 const getStatusClass = (status) => {
   if (status === "Approved") return "bg-emerald-100 text-emerald-800 ring-emerald-300";
   if (status === "Rejected") return "bg-rose-100 text-rose-800 ring-rose-300";
@@ -273,6 +304,13 @@ export default function Timesheet() {
   const dispatch = useDispatch();
   const [employeeScopeKey, setEmployeeScopeKey] = useState(null);
   const autoInlineRowRef = useRef(null);
+  const [currentTime, setCurrentTime] = useState(Date.now());
+useEffect(() => {
+  const interval = setInterval(() => {
+    setCurrentTime(Date.now());
+  }, 1000);
+  return () => clearInterval(interval);
+}, []);
   // Prevent duplicate backup API calls
 const backedUpDraftsRef = useRef(new Set());
   const timesheetDrafts = useSelector((state) =>
@@ -1184,11 +1222,7 @@ if (action === "start") {
 };
 
 const handleDeleteTimesheet = async (item) => {
-  const isDraft =
-  Boolean(item.clientTimesheetId) &&
-  !["Pending", "Approved", "Rejected"].includes(
-    item.approvalStatus
-  );
+  const isDraft = Boolean(item.clientTimesheetId) && !item._id
 
   const confirmed = window.confirm(
     "Are you sure you want to delete this timesheet?"
@@ -2044,29 +2078,34 @@ const mainExportRecords = useMemo(() => {
 
 <td className="whitespace-nowrap px-4 py-4">
   <div className="flex items-center gap-4">
-    <span>
-      {item.breakTime?.startTime
-        ? formatTime(item.breakTime.startTime)
-        : ""}
-    </span>
-
-    {!locked && item.taskStatus === "In Progress" && !item.breakTime && (
-      <ActionButton
-        label="Break"
-        icon={<Coffee size={13} />}
-        tone="amber"
-        busy={isBusy("break")}
-        onClick={() => handleTaskAction(item, "break")}
+    {item.breakTime?.startTime && (
+      <BreakInfo
+        breakTime={item.breakTime}
+        currentTime={currentTime}
       />
     )}
-{!locked && activeBreak && (
-  <ResumePlayButton
-    busy={isBusy("resume")}
-    onClick={() => handleTaskAction(item, "resume")}
-  />
-)}
+
+    {!locked &&
+      item.taskStatus === "In Progress" &&
+      !item.breakTime && (
+        <ActionButton
+          label="Break"
+          icon={<Coffee size={13} />}
+          tone="amber"
+          busy={isBusy("break")}
+          onClick={() => handleTaskAction(item, "break")}
+        />
+      )}
+
+    {!locked && activeBreak && (
+      <ResumePlayButton
+        busy={isBusy("resume")}
+        onClick={() => handleTaskAction(item, "resume")}
+      />
+    )}
   </div>
 </td>
+
 <td className="whitespace-nowrap px-4 py-4">
   <div className="flex items-center gap-2">
     <span>{formatTime(item.endTime)}</span>
@@ -2291,11 +2330,14 @@ const mainExportRecords = useMemo(() => {
 {/* Break */}
 <td className="whitespace-nowrap px-4 py-3">
   <div className="flex items-center gap-4">
-    <span>
-      {row.breakTime?.startTime
-        ? formatTime(row.breakTime.startTime)
-        : ""}
-    </span>
+
+{row.breakTime?.startTime && (
+  <BreakInfo
+    breakTime={row.breakTime}
+    currentTime={currentTime}
+  />
+)}
+
 
     {!isAutoRow &&
       row.taskStatus === "In Progress" &&
@@ -3153,6 +3195,136 @@ function Chip({ className, children }) {
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {children}
     </span>
+  );
+}
+
+/* ---------------------------------------------------------
+   BreakInfo
+   Break time pill + small instant tooltip with only the
+   break duration (e.g. "2 min", "1 hour 2 min").
+   Rendered in a portal so table overflow never clips it.
+   --------------------------------------------------------- */
+const formatBreakDuration = (totalMinutes) => {
+  const minutes = Math.max(0, Math.floor(Number(totalMinutes) || 0));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+
+  const parts = [];
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+  if (rest > 0 || hours === 0) parts.push(`${rest} min`);
+
+  return parts.join(" ");
+};
+
+function BreakInfo({ breakTime, currentTime }) {
+  const triggerRef = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  const show = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+
+    const rect = el.getBoundingClientRect();
+    const half = 80; // keeps the small tooltip inside the screen
+    const centerX = rect.left + rect.width / 2;
+    const left = Math.min(
+      Math.max(centerX, half),
+      Math.max(half, window.innerWidth - half)
+    );
+    const placeAbove = rect.top > 60;
+
+    setPos({
+      left,
+      top: placeAbove ? rect.top - 8 : rect.bottom + 8,
+      placeAbove,
+      arrowShift: centerX - left,
+    });
+  }, []);
+
+  const hide = useCallback(() => setPos(null), []);
+
+  // Close on scroll / resize so it never floats away from the pill
+  useEffect(() => {
+    if (!pos) return;
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [pos, hide]);
+
+  if (!breakTime?.startTime) return null;
+
+  const ongoing = !breakTime.endTime;
+
+  const minutes =
+    !ongoing && breakTime.duration != null
+      ? Number(breakTime.duration)
+      : getBreakDurationMinutes(breakTime, currentTime);
+
+  const durationText = formatBreakDuration(minutes);
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        tabIndex={0}
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+        aria-label={`Break ${getBreakTimeRange(breakTime)}, ${durationText}`}
+        className="inline-flex cursor-default items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 outline-none transition hover:border-amber-400 hover:bg-amber-100 focus-visible:ring-2 focus-visible:ring-amber-400"
+      >
+        <Coffee size={13} className="text-amber-600" />
+        {getBreakTimeRange(breakTime)}
+        {ongoing && (
+          <span className="relative flex h-2 w-2">
+            <span className="ts-anim absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-400 opacity-75" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-orange-500" />
+          </span>
+        )}
+      </span>
+
+      {createPortal(
+        <AnimatePresence>
+          {pos && (
+            <div
+              role="tooltip"
+              style={{
+                position: "fixed",
+                left: pos.left,
+                top: pos.top,
+                transform: pos.placeAbove
+                  ? "translate(-50%, -100%)"
+                  : "translate(-50%, 0)",
+                zIndex: 300,
+                pointerEvents: "none",
+              }}
+            >
+              <motion.div
+                initial={{ opacity: 0, y: pos.placeAbove ? 4 : -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12, ease: "easeOut" }}
+                className="relative whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white shadow-lg"
+              >
+                {durationText}
+
+                <span
+                  className={`absolute h-2 w-2 rotate-45 bg-slate-900 ${
+                    pos.placeAbove ? "-bottom-1" : "-top-1"
+                  }`}
+                  style={{ left: `calc(50% + ${pos.arrowShift}px - 4px)` }}
+                />
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
+    </>
   );
 }
 

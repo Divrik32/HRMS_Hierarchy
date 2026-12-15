@@ -82,8 +82,23 @@ const formatDate = (dateString) => {
 };
 
 const formatHours = (value) => {
-  if (typeof value !== "number") return "–";
-  return Number(value.toFixed(2));
+  if (typeof value !== "number" || !Number.isFinite(value)) return "–";
+
+  const totalMinutes = Math.round(value * 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+
+  const hourLabel = hours <= 1 ? "hr" : "hrs";
+
+  if (hours > 0 && minutes > 0) {
+    return `${hours} ${hourLabel} ${minutes} min`;
+  }
+
+  if (hours > 0) {
+    return `${hours} ${hourLabel}`;
+  }
+
+  return `${minutes} min`;
 };
 
 const getEmployeeStatus = (dailySummary = []) => {

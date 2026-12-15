@@ -1,93 +1,72 @@
-
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ClipboardList,
   RefreshCw,
-  CalendarDays,
-  Clock3,
-  UserRound,
-  CheckCircle2,
-  XCircle,
+  Ticket,
+  Mail,
   Search,
+  CalendarDays,
+  X,
+  Eye,
+  PlusCircle,
+  Check,
   ChevronDown,
-  ChevronUp,
-  Building2,
-  BriefcaseBusiness,
-  LoaderCircle,
+  Users,
+  Clock,
+  UserRound,
+  SearchX,
 } from "lucide-react";
-import { toast } from "react-toastify";
 import api from "../../api/axios";
 
-const formatDate = (date) => {
-  if (!date) return "-";
-
-  const [year, month, day] = String(date).split("-");
-
-  if (!year || !month || !day) return date;
-
-  return `${day}-${month}-${year}`;
-};
-
-const formatMinutes = (minutes = 0) => {
+const formatExtraTime = (minutes = 0) => {
   const value = Number(minutes) || 0;
   const hours = Math.floor(value / 60);
   const remainingMinutes = value % 60;
 
-  if (hours === 0) return `${remainingMinutes} min`;
-  if (remainingMinutes === 0) return `${hours} hr`;
-
-  return `${hours} hr ${remainingMinutes} min`;
+  if (hours && remainingMinutes) return `${hours}h ${remainingMinutes}m`;
+  if (hours) return `${hours}h`;
+  return `${remainingMinutes}m`;
 };
 
-const getEmployeeName = (employee) => {
-  if (!employee) return "Unknown Employee";
+const formatDate = (dateString) => {
+  if (!dateString) return "—";
 
-  return employee.name || "Unknown Employee";
+  const [year, month, day] = dateString.split("-");
+  if (!year || !month || !day) return dateString;
+
+  return `${day}/${month}/${year}`;
 };
 
-const getDepartmentName = (employee) => {
-  const department = employee?.departmentId;
-
-  if (!department) return "-";
-
-  return typeof department === "object"
-    ? department.departmentName || department.name || "-"
-    : "-";
-};
-
-const getRoleName = (employee) => {
-  const role = employee?.roleId;
-
-  if (!role) return "-";
-
-  return typeof role === "object" ? role.roleName || "-" : "-";
-};
-
-const getWorkTypeStyle = (workType) => {
-  switch (workType) {
-    case "Sunday":
-      return "bg-purple-100 text-purple-700";
-    case "Holiday":
-      return "bg-orange-100 text-orange-700";
-    default:
-      return "bg-blue-100 text-blue-700";
-  }
-};
+const getInitials = (name = "") =>
+  name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("");
 
 const Tickets = () => {
-  const [requests, setRequests] = useState([]);
+  const [ledgers, setLedgers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [processingId, setProcessingId] = useState(null);
-  const [search, setSearch] = useState("");
-  const [expandedIds, setExpandedIds] = useState([]);
-  const [rejectingId, setRejectingId] = useState(null);
-  const [rejectionReason, setRejectionReason] = useState("");
+  const [error, setError] = useState("");
 
-  // ==========================================
-  // FETCH PENDING COMP-OFF TICKETS
-  // ==========================================
-  const fetchTickets = useCallback(async (isRefresh = false) => {
+  // People multi-select
+  const [peopleSearch, setPeopleSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const peopleRef = useRef(null);
+  const peopleSearchRef = useRef(null);
+
+  const [selectedLedger, setSelectedLedger] = useState(null);
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+
+  const [addTicketLedger, setAddTicketLedger] = useState(null);
+  const [selectedTicketCount, setSelectedTicketCount] = useState(1);
+  const [addingLedgerId, setAddingLedgerId] = useState(null);
+
+  const fetchLedgers = async (isRefresh = false) => {
     try {
       if (isRefresh) {
         setRefreshing(true);
@@ -95,574 +74,931 @@ const Tickets = () => {
         setLoading(true);
       }
 
-      const response = await api.get("/comp-off/pending", {
-        withCredentials: true,
-      });
+      setError("");
 
-      setRequests(response.data?.requests || []);
-    } catch (error) {
-      console.error("Fetch Comp-Off Tickets Error:", error);
+      const { data } = await api.get(
+        "/comp-off-new/company/ledgers",
+        { withCredentials: true }
+      );
 
-      toast.error(
-        error.response?.data?.message ||
-          "Failed to load Comp-Off tickets."
+      setLedgers(Array.isArray(data?.data) ? data.data : []);
+    } catch (err) {
+      console.error(
+        "Failed to fetch Comp-Off Ledgers:",
+        err.response?.data || err
+      );
+
+      setError(
+        err.response?.data?.message ||
+          "Failed to load Comp-Off ledger details."
       );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
-    fetchTickets();
-  }, [fetchTickets]);
+    fetchLedgers();
+  }, []);
 
-  // ==========================================
-  // EXPAND / COLLAPSE TICKET
-  // ==========================================
-  const toggleExpand = (id) => {
-    setExpandedIds((previous) =>
-      previous.includes(id)
-        ? previous.filter((item) => item !== id)
-        : [...previous, id]
+  // Close dropdown on outside click / Escape
+  useEffect(() => {
+    if (!peopleOpen) return;
+
+    const handleClick = (e) => {
+      if (peopleRef.current && !peopleRef.current.contains(e.target)) {
+        setPeopleOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === "Escape") setPeopleOpen(false);
+    };
+
+    document.addEventListener("mousedown", handleClick);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleClick);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [peopleOpen]);
+
+  useEffect(() => {
+    if (peopleOpen) {
+      const t = setTimeout(() => peopleSearchRef.current?.focus(), 30);
+      return () => clearTimeout(t);
+    }
+  }, [peopleOpen]);
+
+  // All unique people from ledgers
+  const people = useMemo(() => {
+    const map = new Map();
+
+    ledgers.forEach((ledger) => {
+      const emp = ledger.employeeId;
+      if (emp?._id && !map.has(emp._id)) {
+        map.set(emp._id, {
+          id: emp._id,
+          name: emp.name || "Employee",
+          email: emp.email || "",
+          empId: emp.empId || "",
+        });
+      }
+    });
+
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [ledgers]);
+
+  const peopleById = useMemo(() => {
+    const map = new Map();
+    people.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [people]);
+
+  const visiblePeople = useMemo(() => {
+    const value = peopleSearch.trim().toLowerCase();
+    if (!value) return people;
+
+    return people.filter(
+      (p) =>
+        p.name.toLowerCase().includes(value) ||
+        p.email.toLowerCase().includes(value) ||
+        p.empId.toLowerCase().includes(value)
+    );
+  }, [people, peopleSearch]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  const allVisibleSelected =
+    visiblePeople.length > 0 &&
+    visiblePeople.every((p) => selectedSet.has(p.id));
+  const someVisibleSelected =
+    !allVisibleSelected && visiblePeople.some((p) => selectedSet.has(p.id));
+
+  const togglePerson = (id) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
 
-  // ==========================================
-  // APPROVE COMP-OFF TICKET
-  // ==========================================
-  const handleApprove = async (request) => {
-    const confirmed = window.confirm(
-      `Approve Comp-Off request for ${getEmployeeName(
-        request.employeeId
-      )}?\n\nOne Comp-Off day will be credited to this employee.`
-    );
-
-    if (!confirmed) return;
-
-    try {
-      setProcessingId(request._id);
-
-      const response = await api.patch(
-        `/comp-off/${request._id}/approve`,
-        {},
-        { withCredentials: true }
-      );
-
-      toast.success(
-        response.data?.message ||
-          "Comp-Off approved successfully. One day credited."
-      );
-
-      setRequests((previous) =>
-        previous.filter((item) => item._id !== request._id)
-      );
-
-      setRejectingId(null);
-      setRejectionReason("");
-    } catch (error) {
-      console.error("Approve Comp-Off Error:", error);
-
-      toast.error(
-        error.response?.data?.message ||
-          "Failed to approve Comp-Off request."
-      );
-    } finally {
-      setProcessingId(null);
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      const visibleIds = new Set(visiblePeople.map((p) => p.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)));
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        visiblePeople.forEach((p) => next.add(p.id));
+        return [...next];
+      });
     }
   };
 
-  // ==========================================
-  // REJECT COMP-OFF TICKET
-  // ==========================================
-  const handleReject = async (requestId) => {
-    const reason = rejectionReason.trim();
+  const clearPeople = () => {
+    setSelectedIds([]);
+    setPeopleSearch("");
+  };
 
-    if (!reason) {
-      toast.error("Please enter a rejection reason.");
+  const filteredLedgers = useMemo(() => {
+    if (selectedIds.length === 0) return ledgers;
+
+    const set = new Set(selectedIds);
+    return ledgers.filter((ledger) => set.has(ledger.employeeId?._id));
+  }, [ledgers, selectedIds]);
+
+  const summary = useMemo(() => {
+    return filteredLedgers.reduce(
+      (acc, ledger) => {
+        acc.tickets += Number(ledger.compOffTickets?.pending || 0);
+        return acc;
+      },
+      { tickets: 0 }
+    );
+  }, [filteredLedgers]);
+
+  const reportDates = useMemo(() => {
+    if (!selectedLedger) return [];
+
+    return [...(selectedLedger.dates || [])]
+      .filter((item) => {
+        if (startDate && item.date < startDate) return false;
+        if (endDate && item.date > endDate) return false;
+        return true;
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [selectedLedger, startDate, endDate]);
+
+  const reportTotalMinutes = useMemo(
+    () =>
+      reportDates.reduce(
+        (sum, item) => sum + (Number(item.extraMinutes) || 0),
+        0
+      ),
+    [reportDates]
+  );
+
+  const openReports = (ledger) => {
+    setSelectedLedger(ledger);
+    setStartDate("");
+    setEndDate("");
+  };
+
+  const openAddTicketPopup = (ledger) => {
+    setAddTicketLedger(ledger);
+    setSelectedTicketCount(1);
+  };
+
+  const handleAddToBalance = async () => {
+    if (!addTicketLedger) return;
+
+    const employee = addTicketLedger.employeeId;
+    const pendingTickets = Number(
+      addTicketLedger.compOffTickets?.pending || 0
+    );
+
+    if (
+      !employee?._id ||
+      selectedTicketCount < 1 ||
+      selectedTicketCount > pendingTickets
+    ) {
       return;
     }
 
     try {
-      setProcessingId(requestId);
+      setAddingLedgerId(addTicketLedger._id);
 
-      const response = await api.patch(
-        `/comp-off/${requestId}/reject`,
-        { rejectionReason: reason },
+      const { data } = await api.post(
+        "/comp-off-new/employee/add",
+        {
+          employeeId: employee._id,
+          tickets: selectedTicketCount,
+        },
         { withCredentials: true }
       );
 
-      toast.success(
-        response.data?.message || "Comp-Off request rejected."
+      alert(data?.message || "Comp-Off balance updated successfully.");
+
+      setAddTicketLedger(null);
+      setSelectedTicketCount(1);
+
+      await fetchLedgers(true);
+    } catch (err) {
+      console.error(
+        "Failed to add Comp-Off balance:",
+        err.response?.data || err
       );
 
-      setRequests((previous) =>
-        previous.filter((item) => item._id !== requestId)
-      );
-
-      setRejectingId(null);
-      setRejectionReason("");
-    } catch (error) {
-      console.error("Reject Comp-Off Error:", error);
-
-      toast.error(
-        error.response?.data?.message ||
-          "Failed to reject Comp-Off request."
+      alert(
+        err.response?.data?.message ||
+          "Failed to add Comp-Off tickets to balance."
       );
     } finally {
-      setProcessingId(null);
+      setAddingLedgerId(null);
     }
   };
 
-  // ==========================================
-  // SEARCH FILTER
-  // ==========================================
-  const filteredRequests = requests.filter((request) => {
-    const employee = request.employeeId;
-
-    const searchText = [
-      employee?.name,
-      employee?.empId,
-      employee?.email,
-      getDepartmentName(employee),
-      getRoleName(employee),
-      ...(request.workEntries || []).map((entry) => entry.workDate),
-    ]
-      .join(" ")
-      .toLowerCase();
-
-    return searchText.includes(search.trim().toLowerCase());
-  });
-
-  // ==========================================
-  // SUMMARY
-  // ==========================================
-  const totalPendingMinutes = requests.reduce(
-    (total, request) =>
-      total + Number(request.totalClaimedMinutes || 0),
-    0
-  );
+  const triggerLabel =
+    selectedIds.length === 0
+      ? "All people"
+      : selectedIds.length === 1
+      ? "1 person selected"
+      : `${selectedIds.length} people selected`;
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 sm:p-6">
-      <div className="mx-auto max-w-7xl space-y-6">
+    <div className="min-h-screen bg-slate-100/70">
+      <style>{`
+        @keyframes tk-rise {
+          from { opacity: 0; transform: translateY(14px); }
+          to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes tk-pop {
+          from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+          to   { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes tk-pill {
+          from { opacity: 0; transform: scale(0.8); }
+          to   { opacity: 1; transform: scale(1); }
+        }
+        @keyframes tk-fade {
+          from { opacity: 0; }
+          to   { opacity: 1; }
+        }
+        @keyframes tk-modal {
+          from { opacity: 0; transform: translateY(18px) scale(0.97); }
+          to   { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes tk-bar {
+          0%   { transform: translateX(-100%); }
+          100% { transform: translateX(250%); }
+        }
+        @keyframes tk-float {
+          0%, 100% { transform: translateY(0); }
+          50%      { transform: translateY(-8px); }
+        }
+        .tk-rise  { animation: tk-rise 0.5s cubic-bezier(.22,.8,.3,1) both; }
+        .tk-pop   { animation: tk-pop 0.16s ease-out both; transform-origin: top; }
+        .tk-pill  { animation: tk-pill 0.2s cubic-bezier(.3,1.4,.5,1) both; }
+        .tk-fade  { animation: tk-fade 0.2s ease-out both; }
+        .tk-modal { animation: tk-modal 0.25s cubic-bezier(.22,.8,.3,1) both; }
+        .tk-bar   { animation: tk-bar 1.1s ease-in-out infinite; }
+        .tk-float { animation: tk-float 7s ease-in-out infinite; }
+        .tk-scroll::-webkit-scrollbar { width: 6px; }
+        .tk-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+        .tk-scroll::-webkit-scrollbar-track { background: transparent; }
+        @media (prefers-reduced-motion: reduce) {
+          .tk-rise, .tk-pop, .tk-pill, .tk-fade, .tk-modal, .tk-bar, .tk-float { animation: none; }
+        }
+      `}</style>
 
-        {/* HEADER */}
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <div className="flex items-center gap-3">
-              <div className="rounded-xl bg-indigo-100 p-3">
-                <ClipboardList className="h-6 w-6 text-indigo-600" />
-              </div>
-
-              <div>
-                <h1 className="text-2xl font-bold text-gray-800">
-                  Comp-Off Tickets
-                </h1>
-
-                <p className="mt-1 text-sm text-gray-500">
-                  Review employees' extra working hours and credit
-                  their Comp-Off balance.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => fetchTickets(true)}
-            disabled={refreshing || loading}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <RefreshCw
-              size={17}
-              className={refreshing ? "animate-spin" : ""}
-            />
-            Refresh
-          </button>
+      {/* Refresh progress bar */}
+      {refreshing && (
+        <div className="fixed inset-x-0 top-0 z-[70] h-1 overflow-hidden bg-[#0e4a68]/20">
+          <div className="tk-bar h-full w-1/3 rounded-full bg-teal-400" />
         </div>
+      )}
 
-        {/* SUMMARY CARDS */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">
-                  Pending Tickets
-                </p>
+      {/* Hero header */}
+      <header className="relative overflow-hidden bg-[#0e4a68] px-4 pb-28 pt-8 sm:px-6 sm:pt-10 lg:px-8">
+        {/* decorative shapes */}
+        <div className="tk-float pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/5" />
+        <div
+          className="tk-float pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-teal-300/10"
+          style={{ animationDelay: "-3s" }}
+        />
+        <div className="pointer-events-none absolute right-1/4 top-6 h-24 w-24 rounded-full border border-white/10" />
 
-                <h2 className="mt-2 text-3xl font-bold text-gray-800">
-                  {requests.length}
-                </h2>
-              </div>
-
-              <div className="rounded-xl bg-amber-100 p-3">
-                <ClipboardList className="h-6 w-6 text-amber-600" />
-              </div>
+        <div className="relative mx-auto max-w-7xl">
+          <div className="tk-rise flex items-start gap-4">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-white ring-1 ring-white/20 backdrop-blur">
+              <Ticket size={26} />
             </div>
-          </div>
 
-          <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">
-                  Total Claimed Extra Time
-                </p>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                Comp-Off Tickets
+              </h1>
 
-                <h2 className="mt-2 text-3xl font-bold text-gray-800">
-                  {formatMinutes(totalPendingMinutes)}
-                </h2>
-              </div>
-
-              <div className="rounded-xl bg-indigo-100 p-3">
-                <Clock3 className="h-6 w-6 text-indigo-600" />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* SEARCH */}
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <div className="relative">
-            <Search
-              size={18}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-            />
-
-            <input
-              type="text"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by employee name, ID, email, department or work date..."
-              className="w-full rounded-lg border border-gray-300 py-3 pl-10 pr-4 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-            />
-          </div>
-        </div>
-
-        {/* TICKETS */}
-        <div className="space-y-4">
-          {loading ? (
-            <div className="flex min-h-64 items-center justify-center rounded-xl border border-gray-200 bg-white">
-              <div className="flex flex-col items-center gap-3 text-gray-500">
-                <LoaderCircle className="h-8 w-8 animate-spin text-indigo-600" />
-                <p className="text-sm">Loading Comp-Off tickets...</p>
-              </div>
-            </div>
-          ) : filteredRequests.length === 0 ? (
-            <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-gray-200 bg-white px-4 text-center">
-              <div className="rounded-full bg-gray-100 p-4">
-                <ClipboardList className="h-8 w-8 text-gray-400" />
-              </div>
-
-              <h3 className="mt-4 text-lg font-semibold text-gray-700">
-                {search
-                  ? "No matching tickets found"
-                  : "No Pending Tickets"}
-              </h3>
-
-              <p className="mt-1 max-w-md text-sm text-gray-500">
-                {search
-                  ? "Try searching with a different employee name, ID or date."
-                  : "There are currently no Comp-Off requests waiting for HR approval."}
+              <p className="mt-1.5 max-w-xl text-sm text-sky-100/80 sm:text-base">
+                View employee Comp-Off tickets and extra working time.
               </p>
             </div>
-          ) : (
-            filteredRequests.map((request) => {
-              const employee = request.employeeId;
-              const isExpanded = expandedIds.includes(request._id);
-              const isProcessing = processingId === request._id;
-              const isRejecting = rejectingId === request._id;
+          </div>
 
-              return (
-                <div
-                  key={request._id}
-                  className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
+          {/* Summary */}
+          <div
+            className="tk-rise mt-8 inline-flex items-center gap-3 rounded-2xl bg-white/10 px-4 py-3.5 ring-1 ring-white/10 backdrop-blur"
+            style={{ animationDelay: "80ms" }}
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-300/20 text-amber-200">
+              <Ticket size={19} />
+            </div>
+            <div className="pr-3">
+              <p className="text-xs text-sky-100/70">Remaining Comp-Off Tickets</p>
+              <p className="text-xl font-bold leading-tight text-white">
+                {loading ? "–" : summary.tickets}
+              </p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="relative mx-auto -mt-16 max-w-7xl space-y-6 px-4 pb-12 sm:px-6 lg:px-8">
+        {/* Filter card */}
+        <section
+          className="tk-rise relative z-20 rounded-2xl border border-slate-200/70 bg-white p-4 shadow-xl shadow-slate-900/5 sm:p-5"
+          style={{ animationDelay: "140ms" }}
+        >
+          <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
+            <Users size={15} className="text-[#0e4a68]" />
+            People
+          </label>
+
+          <div ref={peopleRef} className="relative">
+            {/* Trigger */}
+            <button
+              type="button"
+              onClick={() => setPeopleOpen((o) => !o)}
+              aria-haspopup="listbox"
+              aria-expanded={peopleOpen}
+              className={`flex w-full items-center justify-between rounded-xl border bg-white px-4 py-3 text-left text-sm font-semibold text-slate-800 outline-none transition ${
+                peopleOpen
+                  ? "border-[#0e4a68] ring-4 ring-[#0e4a68]/10"
+                  : "border-slate-200 hover:border-slate-300 focus-visible:border-[#0e4a68] focus-visible:ring-4 focus-visible:ring-[#0e4a68]/10"
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Search size={16} className="shrink-0 text-slate-400" />
+                <span
+                  className={`truncate ${
+                    selectedIds.length === 0 ? "text-slate-500" : ""
+                  }`}
                 >
-                  {/* TICKET HEADER */}
-                  <div className="p-4 sm:p-5">
-                    <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-                      <div className="flex min-w-0 items-start gap-3">
-                        <div className="rounded-xl bg-indigo-50 p-3">
-                          <UserRound className="h-6 w-6 text-indigo-600" />
-                        </div>
+                  {triggerLabel}
+                </span>
+              </span>
 
-                        <div className="min-w-0">
-                          <h3 className="truncate text-lg font-bold text-gray-800">
-                            {getEmployeeName(employee)}
-                          </h3>
+              <ChevronDown
+                size={18}
+                className={`shrink-0 text-slate-400 transition-transform duration-200 ${
+                  peopleOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
 
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
-                            <span>
-                              Employee ID: {employee?.empId || "-"}
-                            </span>
+            {/* Dropdown */}
+            {peopleOpen && (
+              <div className="tk-pop absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/15">
+                <div className="border-b border-slate-100 p-3">
+                  <div className="relative">
+                    <Search
+                      size={16}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
 
-                            <span className="hidden sm:inline">•</span>
+                    <input
+                      ref={peopleSearchRef}
+                      type="text"
+                      value={peopleSearch}
+                      onChange={(e) => setPeopleSearch(e.target.value)}
+                      placeholder="Search people"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-9 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-[#0e4a68] focus:bg-white focus:ring-2 focus:ring-[#0e4a68]/10"
+                    />
 
-                            <span>{employee?.email || "-"}</span>
-                          </div>
-
-                          <div className="mt-2 flex flex-wrap gap-3 text-xs text-gray-500">
-                            <span className="inline-flex items-center gap-1">
-                              <Building2 size={14} />
-                              {getDepartmentName(employee)}
-                            </span>
-
-                            <span className="inline-flex items-center gap-1">
-                              <BriefcaseBusiness size={14} />
-                              {getRoleName(employee)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-700">
-                          Pending
-                        </span>
-
-                        <button
-                          type="button"
-                          onClick={() => toggleExpand(request._id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-600 transition hover:bg-gray-50"
-                        >
-                          {isExpanded ? (
-                            <>
-                              Hide Details
-                              <ChevronUp size={16} />
-                            </>
-                          ) : (
-                            <>
-                              View Details
-                              <ChevronDown size={16} />
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* QUICK SUMMARY */}
-                    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                      <div className="rounded-lg bg-gray-50 p-3">
-                        <p className="text-xs text-gray-500">
-                          Work Dates
-                        </p>
-
-                        <p className="mt-1 text-lg font-bold text-gray-800">
-                          {request.workEntries?.length || 0}
-                        </p>
-                      </div>
-
-                      <div className="rounded-lg bg-gray-50 p-3">
-                        <p className="text-xs text-gray-500">
-                          Claimed Extra Time
-                        </p>
-
-                        <p className="mt-1 text-lg font-bold text-gray-800">
-                          {formatMinutes(request.totalClaimedMinutes)}
-                        </p>
-                      </div>
-
-                      <div className="col-span-2 rounded-lg bg-indigo-50 p-3 sm:col-span-1">
-                        <p className="text-xs text-indigo-600">
-                          Comp-Off on Approval
-                        </p>
-
-                        <p className="mt-1 text-lg font-bold text-indigo-700">
-                          {Number(request.creditedDays || 1)} Day
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* WORK DATES PREVIEW */}
-                    <div className="mt-4">
-                      <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-700">
-                        <CalendarDays size={16} />
-                        Employee's Selected Work Dates
-                      </p>
-
-                      <div className="flex flex-wrap gap-2">
-                        {(request.workEntries || []).map((entry, index) => (
-                          <span
-                            key={`${request._id}-${entry.workDate}-${index}`}
-                            className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700"
-                          >
-                            {formatDate(entry.workDate)}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* EXPANDED DETAILS */}
-                    {isExpanded && (
-                      <div className="mt-5 border-t border-gray-200 pt-5">
-                        <h4 className="mb-3 text-sm font-bold text-gray-800">
-                          Work & Attendance Details
-                        </h4>
-
-                        <div className="overflow-x-auto rounded-lg border border-gray-200">
-                          <table className="w-full min-w-[760px] text-left text-sm">
-                            <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                              <tr>
-                                <th className="px-4 py-3">Work Date</th>
-                                <th className="px-4 py-3">Work Type</th>
-                                <th className="px-4 py-3">Actual Time</th>
-                                <th className="px-4 py-3">Eligible Time</th>
-                                <th className="px-4 py-3">Claimed Time</th>
-                              </tr>
-                            </thead>
-
-                            <tbody className="divide-y divide-gray-100">
-                              {(request.workEntries || []).map(
-                                (entry, index) => (
-                                  <tr
-                                    key={`${request._id}-detail-${index}`}
-                                    className="hover:bg-gray-50"
-                                  >
-                                    <td className="whitespace-nowrap px-4 py-3 font-medium text-gray-700">
-                                      {formatDate(entry.workDate)}
-                                    </td>
-
-                                    <td className="px-4 py-3">
-                                      <span
-                                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${getWorkTypeStyle(
-                                          entry.workType
-                                        )}`}
-                                      >
-                                        {entry.workType}
-                                      </span>
-                                    </td>
-
-                                    <td className="whitespace-nowrap px-4 py-3 text-gray-600">
-                                      {formatMinutes(entry.actualMinutes)}
-                                    </td>
-
-                                    <td className="whitespace-nowrap px-4 py-3 font-medium text-gray-700">
-                                      {formatMinutes(entry.eligibleMinutes)}
-                                    </td>
-
-                                    <td className="whitespace-nowrap px-4 py-3 font-semibold text-indigo-700">
-                                      {formatMinutes(entry.claimedMinutes)}
-                                    </td>
-                                  </tr>
-                                )
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
-
-                        <div className="mt-3 rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
-                          <strong>Note:</strong> Normal working days count
-                          only the time worked beyond 8 hours. Sunday and
-                          Holiday attendance count as eligible working time.
-                        </div>
-
-                        <div className="mt-3 text-xs text-gray-500">
-                          Ticket submitted:{" "}
-                          {request.createdAt
-                            ? new Date(request.createdAt).toLocaleString(
-                                "en-IN"
-                              )
-                            : "-"}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* ACTIONS */}
-                    <div className="mt-5 flex flex-wrap gap-3 border-t border-gray-100 pt-4">
-                      <button
-                        type="button"
-                        onClick={() => handleApprove(request)}
-                        disabled={isProcessing}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {isProcessing && !isRejecting ? (
-                          <LoaderCircle size={17} className="animate-spin" />
-                        ) : (
-                          <CheckCircle2 size={17} />
-                        )}
-                        Approve & Credit 1 Day
-                      </button>
-
+                    {peopleSearch && (
                       <button
                         type="button"
                         onClick={() => {
-                          setRejectingId(
-                            isRejecting ? null : request._id
-                          );
-                          setRejectionReason("");
+                          setPeopleSearch("");
+                          peopleSearchRef.current?.focus();
                         }}
-                        disabled={isProcessing}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-5 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
+                        aria-label="Clear search"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700"
                       >
-                        <XCircle size={17} />
-                        Reject
+                        <X size={14} />
                       </button>
-                    </div>
-
-                    {/* REJECTION REASON */}
-                    {isRejecting && (
-                      <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4">
-                        <label className="mb-2 block text-sm font-semibold text-gray-700">
-                          Rejection Reason
-                        </label>
-
-                        <textarea
-                          rows={3}
-                          value={rejectionReason}
-                          onChange={(event) =>
-                            setRejectionReason(event.target.value)
-                          }
-                          placeholder="Enter why this Comp-Off request is being rejected..."
-                          className="w-full rounded-lg border border-gray-300 bg-white p-3 text-sm outline-none focus:border-red-400 focus:ring-2 focus:ring-red-100"
-                        />
-
-                        <div className="mt-3 flex flex-wrap justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRejectingId(null);
-                              setRejectionReason("");
-                            }}
-                            disabled={isProcessing}
-                            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100"
-                          >
-                            Cancel
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleReject(request._id)}
-                            disabled={isProcessing || !rejectionReason.trim()}
-                            className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            {isProcessing ? (
-                              <LoaderCircle
-                                size={16}
-                                className="animate-spin"
-                              />
-                            ) : (
-                              <XCircle size={16} />
-                            )}
-                            Confirm Reject
-                          </button>
-                        </div>
-                      </div>
                     )}
                   </div>
                 </div>
-              );
-            })
-          )}
-        </div>
 
-        {/* FOOTER INFO */}
-        {!loading && requests.length > 0 && (
-          <p className="text-center text-xs text-gray-500">
-            Showing {filteredRequests.length} of {requests.length} pending
-            Comp-Off tickets.
-          </p>
+                {visiblePeople.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={toggleSelectAll}
+                    className="flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-left transition hover:bg-slate-50"
+                  >
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition ${
+                        allVisibleSelected || someVisibleSelected
+                          ? "border-[#0e4a68] bg-[#0e4a68]"
+                          : "border-slate-300 bg-white"
+                      }`}
+                    >
+                      {allVisibleSelected && (
+                        <Check size={13} className="text-white" strokeWidth={3} />
+                      )}
+                      {someVisibleSelected && (
+                        <span className="h-0.5 w-2.5 rounded bg-white" />
+                      )}
+                    </span>
+
+                    <span className="text-sm font-bold text-slate-800">
+                      Select all
+                    </span>
+
+                    {peopleSearch && (
+                      <span className="text-xs text-slate-400">
+                        ({visiblePeople.length} shown)
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                <ul
+                  role="listbox"
+                  aria-multiselectable="true"
+                  className="tk-scroll max-h-64 overflow-y-auto py-1"
+                >
+                  {visiblePeople.length === 0 ? (
+                    <li className="px-4 py-8 text-center text-sm text-slate-400">
+                      No people found.
+                    </li>
+                  ) : (
+                    visiblePeople.map((person) => {
+                      const checked = selectedSet.has(person.id);
+
+                      return (
+                        <li
+                          key={person.id}
+                          role="option"
+                          aria-selected={checked}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => togglePerson(person.id)}
+                            className={`flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-slate-50 ${
+                              checked ? "bg-[#0e4a68]/[0.05]" : ""
+                            }`}
+                          >
+                            <span
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition ${
+                                checked
+                                  ? "border-[#0e4a68] bg-[#0e4a68]"
+                                  : "border-slate-300 bg-white"
+                              }`}
+                            >
+                              {checked && (
+                                <Check
+                                  size={13}
+                                  className="text-white"
+                                  strokeWidth={3}
+                                />
+                              )}
+                            </span>
+
+                            <span className="min-w-0 flex-1 truncate text-sm text-slate-700">
+                              {person.name}
+                            </span>
+
+                            {person.empId && (
+                              <span className="shrink-0 text-xs font-medium text-slate-400">
+                                {person.empId}
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          {/* Selected pills + clear */}
+          {selectedIds.length > 0 && (
+            <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              {selectedIds.map((id) => {
+                const person = peopleById.get(id);
+                if (!person) return null;
+
+                return (
+                  <span
+                    key={id}
+                    className="tk-pill inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 py-1.5 pl-3.5 pr-2 text-sm font-semibold text-teal-900"
+                  >
+                    {person.name}
+                    <button
+                      type="button"
+                      onClick={() => togglePerson(id)}
+                      aria-label={`Remove ${person.name}`}
+                      className="flex h-5 w-5 items-center justify-center rounded-full text-teal-700 transition hover:bg-teal-200 hover:text-teal-900"
+                    >
+                      <X size={13} strokeWidth={2.5} />
+                    </button>
+                  </span>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={clearPeople}
+                className="ml-1 rounded-full px-3 py-1.5 text-sm font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Content */}
+        {loading ? (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div
+                key={i}
+                className="animate-pulse rounded-2xl border border-slate-200/70 bg-white p-5"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="h-12 w-12 rounded-full bg-slate-200" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-3.5 w-2/3 rounded bg-slate-200" />
+                    <div className="h-3 w-1/2 rounded bg-slate-100" />
+                  </div>
+                </div>
+                <div className="mt-5 grid grid-cols-2 gap-3">
+                  <div className="h-16 rounded-xl bg-slate-100" />
+                  <div className="h-16 rounded-xl bg-slate-100" />
+                </div>
+                <div className="mt-4 h-10 rounded-xl bg-slate-100" />
+              </div>
+            ))}
+          </div>
+        ) : error ? (
+          <div className="tk-rise rounded-2xl border border-red-200 bg-red-50 p-8 text-center">
+            <p className="font-semibold text-red-700">{error}</p>
+
+            <button
+              onClick={() => fetchLedgers()}
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-700 active:scale-95"
+            >
+              <RefreshCw size={15} />
+              Try again
+            </button>
+          </div>
+        ) : filteredLedgers.length === 0 ? (
+          <div className="tk-rise rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-slate-100">
+              {selectedIds.length > 0 ? (
+                <SearchX size={28} className="text-slate-400" />
+              ) : (
+                <Ticket size={28} className="text-slate-400" />
+              )}
+            </div>
+
+            <p className="mt-4 font-semibold text-slate-700">
+              {selectedIds.length > 0
+                ? "No matching employees found."
+                : "No Comp-Off ledger records found."}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {filteredLedgers.map((ledger, index) => {
+              const employee = ledger.employeeId;
+              const pendingTickets = Number(
+                ledger.compOffTickets?.pending || 0
+              );
+              const initials = getInitials(employee?.name);
+
+              return (
+                <article
+                  key={ledger._id}
+                  style={{ animationDelay: `${Math.min(index, 9) * 50}ms` }}
+                  className="tk-rise group flex flex-col rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm transition duration-300 hover:-translate-y-1 hover:border-[#0e4a68]/25 hover:shadow-xl hover:shadow-[#0e4a68]/10"
+                >
+                  {/* Employee Info */}
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#0e4a68] text-sm font-bold text-white shadow-md shadow-[#0e4a68]/20 transition duration-300 group-hover:scale-105">
+                      {initials || <UserRound size={21} />}
+                    </div>
+
+                    <div className="min-w-0">
+                      <h2 className="truncate font-bold text-slate-800">
+                        {employee?.name || "Employee"}
+                      </h2>
+
+                      <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                        <Mail size={13} className="shrink-0" />
+                        <span className="truncate">
+                          {employee?.email || "Email not available"}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Stats */}
+                  <div className="mt-5 grid grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-amber-50 px-3.5 py-3 ring-1 ring-amber-100">
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-amber-700">
+                        <Ticket size={13} />
+                        Comp-Off Tickets
+                      </p>
+
+                      <p className="mt-1 text-2xl font-bold text-amber-800">
+                        {pendingTickets}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-emerald-50 px-3.5 py-3 ring-1 ring-emerald-100">
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                        <Clock size={13} />
+                        Remaining Extra Time
+                      </p>
+
+                      <p className="mt-1 text-2xl font-bold text-emerald-800">
+                        {formatExtraTime(
+                          ledger.compOffTickets?.remainingExtraTime || 0
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="mt-5 flex flex-1 flex-col justify-end gap-2.5 sm:flex-row">
+                    {pendingTickets > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openAddTicketPopup(ledger)}
+                        className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#0e4a68] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b3a52] active:scale-[0.97] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0e4a68]/40 focus-visible:ring-offset-2"
+                      >
+                        <PlusCircle size={16} />
+                        Add to Balance
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openReports(ledger)}
+                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-[#0e4a68] transition hover:border-[#0e4a68] hover:bg-[#0e4a68]/5 active:scale-[0.97] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0e4a68]/40 focus-visible:ring-offset-2"
+                    >
+                      <Eye size={16} />
+                      View Extra Working Reports
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
-      </div>
+      </main>
+
+      {/* Add to Comp-Off Balance Popup */}
+      {addTicketLedger && (
+        <div className="tk-fade fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+          <div className="tk-modal w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0e4a68]/10 text-[#0e4a68]">
+                  <PlusCircle size={20} />
+                </div>
+                <h2 className="text-lg font-bold text-slate-800">
+                  Add to Comp-Off Balance
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAddTicketLedger(null)}
+                disabled={addingLedgerId === addTicketLedger._id}
+                className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="mb-5 space-y-2 rounded-xl bg-slate-50 p-4">
+              <p className="flex items-center justify-between text-sm text-slate-500">
+                Employee
+                <strong className="text-slate-800">
+                  {addTicketLedger.employeeId?.name}
+                </strong>
+              </p>
+
+              <p className="flex items-center justify-between text-sm text-slate-500">
+                Available Comp-Off Tickets
+                <strong className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-800">
+                  {addTicketLedger.compOffTickets?.pending || 0}
+                </strong>
+              </p>
+            </div>
+
+            <label className="mb-2 block text-sm font-semibold text-slate-700">
+              Select Number of Tickets
+            </label>
+
+            <select
+              value={selectedTicketCount}
+              onChange={(e) =>
+                setSelectedTicketCount(Number(e.target.value))
+              }
+              disabled={addingLedgerId === addTicketLedger._id}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm outline-none transition focus:border-[#0e4a68] focus:ring-4 focus:ring-[#0e4a68]/10"
+            >
+              {Array.from(
+                {
+                  length: Number(
+                    addTicketLedger.compOffTickets?.pending || 0
+                  ),
+                },
+                (_, index) => index + 1
+              ).map((number) => (
+                <option key={number} value={number}>
+                  {number} {number === 1 ? "Ticket" : "Tickets"}
+                </option>
+              ))}
+            </select>
+
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAddTicketLedger(null)}
+                disabled={addingLedgerId === addTicketLedger._id}
+                className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={handleAddToBalance}
+                disabled={
+                  addingLedgerId === addTicketLedger._id ||
+                  selectedTicketCount < 1
+                }
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0e4a68] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0b3a52] active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {addingLedgerId === addTicketLedger._id ? (
+                  <>
+                    <RefreshCw size={15} className="animate-spin" />
+                    Adding...
+                  </>
+                ) : (
+                  "Confirm"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Extra Working Reports Popup */}
+      {selectedLedger && (
+        <div
+          className="tk-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 backdrop-blur-sm sm:p-6"
+          onClick={() => setSelectedLedger(null)}
+        >
+          <div
+            className="tk-modal tk-scroll max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Popup Header */}
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-100 bg-white/95 p-5 backdrop-blur">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0e4a68] text-sm font-bold text-white">
+                  {getInitials(selectedLedger.employeeId?.name) || (
+                    <UserRound size={20} />
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <h2 className="text-lg font-bold text-slate-800">
+                    Extra Working Reports
+                  </h2>
+
+                  <p className="mt-0.5 truncate text-sm text-slate-500">
+                    {selectedLedger.employeeId?.name || "Employee"} ·{" "}
+                    {selectedLedger.employeeId?.email || ""}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedLedger(null)}
+                className="shrink-0 rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="space-y-5 p-5">
+              {/* Date Range */}
+              <div className="grid grid-cols-1 gap-4 rounded-xl bg-slate-50 p-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                    <CalendarDays size={16} className="text-[#0e4a68]" />
+                    Start Date
+                  </label>
+
+                  <input
+                    type="date"
+                    value={startDate}
+                    max={endDate || undefined}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-[#0e4a68] focus:ring-4 focus:ring-[#0e4a68]/10"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                    <CalendarDays size={16} className="text-[#0e4a68]" />
+                    End Date
+                  </label>
+
+                  <input
+                    type="date"
+                    value={endDate}
+                    min={startDate || undefined}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-[#0e4a68] focus:ring-4 focus:ring-[#0e4a68]/10"
+                  />
+                </div>
+              </div>
+
+              {/* Report Table */}
+              <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold text-slate-700">
+                    Date-wise Extra Working Time
+                  </h3>
+
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                      Total {formatExtraTime(reportTotalMinutes)}
+                    </span>
+
+                    <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+                      {reportDates.length} days
+                    </span>
+                  </div>
+                </div>
+
+                {reportDates.length === 0 ? (
+                  <div className="rounded-xl bg-slate-50 p-10 text-center text-sm text-slate-500">
+                    <CalendarDays
+                      size={28}
+                      className="mx-auto mb-3 text-slate-300"
+                    />
+                    No extra working time found for the selected date range.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-slate-100">
+                    <table className="w-full min-w-[350px] text-left text-sm">
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                        <tr>
+                          <th className="px-4 py-3 font-semibold">Date</th>
+                          <th className="px-4 py-3 font-semibold">
+                            Extra Time
+                          </th>
+                        </tr>
+                      </thead>
+
+                      <tbody className="divide-y divide-slate-100">
+                        {reportDates.map((item, index) => (
+                          <tr
+                            key={`${item.date}-${index}`}
+                            className="transition hover:bg-slate-50"
+                          >
+                            <td className="px-4 py-3 font-medium text-slate-700">
+                              {formatDate(item.date)}
+                            </td>
+
+                            <td className="px-4 py-3">
+                              <span className="rounded-md bg-[#0e4a68]/10 px-2.5 py-1 font-semibold text-[#0e4a68]">
+                                {formatExtraTime(item.extraMinutes)}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-slate-100 p-4">
+              <button
+                type="button"
+                onClick={() => setSelectedLedger(null)}
+                className="rounded-xl bg-slate-100 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
