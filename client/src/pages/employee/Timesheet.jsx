@@ -2291,7 +2291,6 @@ const mainExportRecords = useMemo(() => {
 
                 <AnimatePresence initial={false}>
                   {combinedVisibleTimesheets.map((item, index) => {
-                    console.log("MY RECORD DATE:", item.date);
                     const locked = item.approvalStatus === "Approved";
                     const project = getProjectName(item.projectId, projects);
                     const activeBreak = item.taskStatus === "On Break" && item.breakTime && !item.breakTime.endTime;
