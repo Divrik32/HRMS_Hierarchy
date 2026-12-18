@@ -1,4 +1,15 @@
 import { useState, useEffect } from "react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import {
+  Plus,
+  Pencil,
+  History,
+  Trash2,
+  Bell,
+  ClipboardList,
+  Loader2,
+  X,
+} from "lucide-react";
 import api from "../../api/axios";
 
 /* ---------- constants ---------- */
@@ -69,19 +80,107 @@ function dur(ms) {
   return h >= 48 ? Math.round(h / 24) + "d" : h + "h " + m + "m";
 }
 
-function SlaTag({ t, S }) {
-  const i = info(t, S);
-  if (i.done) return <span className="tag ok">Met</span>;
-  return i.breach ? (
-    <span className="tag bad">
-      Breached {dur(now() - t.due)} ago
-    </span>
-  ) : (
-    <span className={"tag " + (i.left < 2 * H ? "warn" : "ok")}>
-      {dur(i.left)} left
+/* ---------- shared look (same tokens as the Timesheet page) ---------- */
+const inputCls =
+  "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-200 disabled:cursor-not-allowed disabled:opacity-60";
+
+const toneMap = {
+  emerald: "bg-emerald-100 text-emerald-800 ring-emerald-300",
+  amber: "bg-amber-100 text-amber-800 ring-amber-300",
+  rose: "bg-rose-100 text-rose-800 ring-rose-300",
+  sky: "bg-sky-100 text-sky-800 ring-sky-300",
+  slate: "bg-slate-100 text-slate-700 ring-slate-300",
+};
+
+const priorityTone = {
+  Critical: "rose",
+  High: "amber",
+  Medium: "sky",
+  Low: "slate",
+};
+
+const statusTone = {
+  "To Do": "slate",
+  "In Progress": "sky",
+  Blocked: "rose",
+  Done: "emerald",
+};
+
+function Chip({ tone = "slate", children, className = "" }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${toneMap[tone]} ${className}`}
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-current" />
+      {children}
     </span>
   );
 }
+
+function SlaTag({ t, S }) {
+  const i = info(t, S);
+  if (i.done) return <Chip tone="emerald">Met</Chip>;
+  return i.breach ? (
+    <Chip tone="rose">Breached {dur(now() - t.due)} ago</Chip>
+  ) : (
+    <Chip tone={i.left < 2 * H ? "amber" : "emerald"}>{dur(i.left)} left</Chip>
+  );
+}
+
+function Btn({ children, onClick, disabled, variant = "primary", small = false, title }) {
+  const styles = {
+    primary:
+      "bg-gradient-to-r from-sky-700 to-sky-500 text-white shadow-md hover:from-sky-800 hover:to-sky-600",
+    ghost:
+      "border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50",
+    danger:
+      "border border-rose-300 bg-rose-50 text-rose-700 shadow-sm hover:bg-rose-100",
+  };
+  return (
+    <motion.button
+      type="button"
+      whileHover={disabled ? undefined : { y: -1 }}
+      whileTap={disabled ? undefined : { scale: 0.96 }}
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-lg font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+        small ? "px-3 py-1.5 text-xs" : "px-4 py-2.5 text-sm"
+      } ${styles[variant]}`}
+    >
+      {children}
+    </motion.button>
+  );
+}
+
+function Panel({ title, subtitle, children, className = "" }) {
+  return (
+    <section
+      className={`overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_20px_50px_-20px_rgba(15,42,67,0.35)] ${className}`}
+    >
+      {(title || subtitle) && (
+        <div className="border-b border-slate-200 bg-gradient-to-r from-white to-sky-50/60 px-5 py-4">
+          {title && <h2 className="font-serif text-lg font-bold text-[#0b2f45]">{title}</h2>}
+          {subtitle && <p className="text-sm text-slate-600">{subtitle}</p>}
+        </div>
+      )}
+      <div className="p-5">{children}</div>
+    </section>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+const Muted = ({ children }) => <span className="text-sm text-slate-500">{children}</span>;
 
 // clone-and-modify helper for a state setter
 const makeMutate = (setter) => (fn) =>
@@ -146,6 +245,7 @@ const mapAllocation = (item, projects, employees) => {
   const employeeId = item.employeeId?._id || item.employeeId;
   const projectId = item.projectId?._id || item.projectId;
   const st = item.taskStatus || "To Do";
+
   return {
     id: item._id,
     type: item.taskType,
@@ -157,19 +257,55 @@ const mapAllocation = (item, projects, employees) => {
     module: item.task,
     desc: item.description,
     as: employeeId,
-    asName: item.employeeId?.name || employees.find((e) => e._id === employeeId)?.name || "",
+    asName:
+      item.employeeId?.name ||
+      employees.find((e) => e._id === employeeId)?.name ||
+      "",
     pr: item.priority,
     st,
     cr: new Date(item.createdAt).getTime(),
     due: new Date(item.dueDate).getTime(),
     est: item.estimatedTime,
+
+    // Backend থেকে আসবে
+    startedAt: item.startedAt
+      ? new Date(item.startedAt).getTime()
+      : null,
+    completedAt: item.completedAt
+      ? new Date(item.completedAt).getTime()
+      : null,
+
     rm: DEFAULT_REMINDER,
-    pg: st === "Done" ? 100 : 0,
+    pg: 0,
     ack: 0,
     snooze: 0,
     slaO: item.slaOverride ?? "",
     log: [{ t: new Date(item.createdAt).getTime(), m: "Task created" }],
   };
+};
+
+const getProgress = (t) => {
+  console.log("Progress Debug:", {
+    status: t.st,
+    estimatedTime: t.est,
+    startedAt: t.startedAt,
+    currentTime: Date.now(),
+  });
+
+  if (t.st === "Done") return 100;
+
+  if (t.st !== "In Progress" || !t.startedAt) return 0;
+
+  const estimatedMs = Number(t.est) * M;
+
+  if (estimatedMs <= 0) return 0;
+
+  const elapsedMs = Date.now() - t.startedAt;
+
+  return Math.min(
+    100,
+    Math.floor((elapsedMs / estimatedMs) * 100)
+  );
 };
 
 const blankForm = (employees, projects) => ({
@@ -185,51 +321,10 @@ const blankForm = (employees, projects) => ({
   slaO: "",
 });
 
-/* ---------- styles ---------- */
-const CSS = `
-.tm{--bg:#f6f7f9;--card:#fff;--tx:#1b1f27;--mut:#6a7280;--bd:#e2e5ea;--ac:#3b5bdb;--acx:#fff;--ok:#2f9e44;--warn:#e8890c;--bad:#d6336c;
-background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
-@media (prefers-color-scheme:dark){.tm{--bg:#14161a;--card:#1d2026;--tx:#e8eaee;--mut:#97a0ae;--bd:#2d323b;--ac:#748ffc;--acx:#10131a;--ok:#51cf66;--warn:#fbb040;--bad:#f06595}}
-.tm *{box-sizing:border-box}
-.tm header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;background:var(--card);border-bottom:1px solid var(--bd)}
-.tm h1{font-size:18px;margin:0}
-.tm nav{display:flex;gap:4px;flex-wrap:wrap}
-.tm nav button{background:none;border:0;color:var(--mut);padding:7px 12px;border-radius:8px;cursor:pointer;font:inherit}
-.tm nav button.on{background:var(--ac);color:var(--acx)}
-.tm main{max-width:1100px;margin:0 auto;padding:20px}
-.tm main.wide{max-width:1600px}
-.tm .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
-.tm .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
-.tm .stat b{display:block;font-size:26px}.tm .stat span{color:var(--mut);font-size:12px}
-.tm .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
-.tm h2{font-size:15px;margin:0 0 10px}
-.tm .wrap{overflow-x:auto}
-.tm table{width:100%;border-collapse:collapse;min-width:1300px}
-.tm th,.tm td{text-align:left;padding:8px;border-bottom:1px solid var(--bd);vertical-align:middle}
-.tm th{color:var(--mut);font-weight:600;font-size:12px}
-.tm input,.tm select,.tm textarea,.tm button{font:inherit;color:var(--tx)}
-.tm input,.tm select,.tm textarea{background:var(--bg);border:1px solid var(--bd);border-radius:7px;padding:6px 8px;max-width:100%}
-.tm .btn{background:var(--ac);color:var(--acx);border:0;border-radius:8px;padding:7px 13px;cursor:pointer}
-.tm .btn:disabled{opacity:.55;cursor:not-allowed}
-.tm .btn.g{background:none;color:var(--tx);border:1px solid var(--bd)}
-.tm .btn.s{padding:3px 8px;font-size:12px}
-.tm .tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;border:1px solid var(--bd)}
-.tm table .tag{white-space:nowrap}
-.tm .ok{color:var(--ok)}.tm .warn{color:var(--warn)}.tm .bad{color:var(--bad)}
-.tm .bar{height:8px;background:var(--bd);border-radius:4px;overflow:hidden}.tm .bar i{display:block;height:100%;background:var(--ac)}
-.tm .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-.tm .line{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--bd)}
-.tm .mut{color:var(--mut);font-size:12px}
-.tm .overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:50}
-.tm .dlg{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:14px;width:min(460px,92vw);max-height:92vh;overflow-y:auto;padding:18px}
-.tm label{display:block;margin:8px 0 3px;font-size:12px;color:var(--mut)}
-.tm .dlg input,.tm .dlg select,.tm .dlg textarea{width:100%}
-.tm .banner{background:var(--warn);color:#000;padding:8px 20px;font-weight:600;cursor:pointer}
-.tm .clip{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-`;
-
 /* ---------- main component ---------- */
 export default function TaskManager() {
+  const reduce = useReducedMotion();
+
   // REAL data (Dashboard + Tasks tab) – comes from the backend
   const [S, setS] = useState({
     sla: { Critical: 4, High: 8, Medium: 24, Low: 72 },
@@ -245,22 +340,22 @@ export default function TaskManager() {
   const [demo, setDemo] = useState(loadDemo);
   const [reminderState, setReminderState] = useState(loadReminderState);
   useEffect(() => {
-  const syncReminderState = () => {
-    setReminderState(loadReminderState());
-  };
+    const syncReminderState = () => {
+      setReminderState(loadReminderState());
+    };
 
-  window.addEventListener(
-    "task-reminder-state-updated",
-    syncReminderState
-  );
-
-  return () => {
-    window.removeEventListener(
+    window.addEventListener(
       "task-reminder-state-updated",
       syncReminderState
     );
-  };
-}, []);
+
+    return () => {
+      window.removeEventListener(
+        "task-reminder-state-updated",
+        syncReminderState
+      );
+    };
+  }, []);
   const [tab, setTab] = useState("dash");
   const [fAs, setFAs] = useState("");
   const [fSt, setFSt] = useState("");
@@ -274,8 +369,8 @@ export default function TaskManager() {
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [companyNotifications, setCompanyNotifications] = useState([]);
-const [notificationsLoading, setNotificationsLoading] = useState(false);
-const [notificationError, setNotificationError] = useState("");
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationError, setNotificationError] = useState("");
   const mutate = makeMutate(setS);
   const mutateDemo = makeMutate(setDemo);
 
@@ -346,36 +441,36 @@ const [notificationError, setNotificationError] = useState("");
     fetchData();
   }, []);
   // Fetch all notifications belonging to the logged-in employee's company
-useEffect(() => {
-  const fetchCompanyNotifications = async () => {
-    try {
-      setNotificationsLoading(true);
-      setNotificationError("");
+  useEffect(() => {
+    const fetchCompanyNotifications = async () => {
+      try {
+        setNotificationsLoading(true);
+        setNotificationError("");
 
-      const res = await api.get("/notifications/company");
+        const res = await api.get("/notifications/company");
 
-      if (!res.data?.success) {
-        throw new Error(
-          res.data?.message || "Failed to fetch company notifications."
+        if (!res.data?.success) {
+          throw new Error(
+            res.data?.message || "Failed to fetch company notifications."
+          );
+        }
+
+        setCompanyNotifications(res.data.notifications || []);
+      } catch (error) {
+        console.error("Failed to fetch company notifications:", error);
+
+        setNotificationError(
+          error.response?.data?.message ||
+            error.message ||
+            "Failed to load notifications."
         );
+      } finally {
+        setNotificationsLoading(false);
       }
+    };
 
-      setCompanyNotifications(res.data.notifications || []);
-    } catch (error) {
-      console.error("Failed to fetch company notifications:", error);
-
-      setNotificationError(
-        error.response?.data?.message ||
-          error.message ||
-          "Failed to load notifications."
-      );
-    } finally {
-      setNotificationsLoading(false);
-    }
-  };
-
-  fetchCompanyNotifications();
-}, []);
+    fetchCompanyNotifications();
+  }, []);
 
   const addLog = (t, m) => t.log.unshift({ t: now(), m });
   const find = (n, id) => n.tasks.find((x) => x.id === id);
@@ -395,366 +490,549 @@ useEffect(() => {
     });
   const del = (id) => mutate((n) => void (n.tasks = n.tasks.filter((x) => x.id !== id)));
 
-/* Reminders-tab actions (real backend tasks) */
+  /* Reminders-tab actions (real backend tasks) */
 
-const ack = (id) => {
-  setReminderState((prev) => ({
-    ...prev,
-    [id]: {
-      ...prev[id],
-      acknowledged: true,
-      snoozeUntil: 0,
-    },
-  }));
-};
+  const ack = (id) => {
+    setReminderState((prev) => ({
+      ...prev,
+      [id]: {
+        ...prev[id],
+        acknowledged: true,
+        snoozeUntil: 0,
+      },
+    }));
+  };
 
-const snz = (id) => {
-  setReminderState((prev) => ({
-    ...prev,
-    [id]: {
-      ...prev[id],
-      snoozeUntil: now() + H,
-    },
-  }));
-};
+  const snz = (id) => {
+    setReminderState((prev) => ({
+      ...prev,
+      [id]: {
+        ...prev[id],
+        snoozeUntil: now() + H,
+      },
+    }));
+  };
 
-const openForm = async (id) => {
-  // New Task
-  if (!id) {
-    setForm({ id: null, d: blankForm(employees, projects) });
-    return;
-  }
-
-  // Edit Task: Fetch latest data from backend
-  try {
-    setSaving(true);
-
-    const res = await api.get("/task-timesheets");
-
-    if (!res.data?.success) {
-      throw new Error(res.data?.message || "Failed to fetch task details.");
-    }
-
-    const allocations = res.data.taskAllocations || [];
-
-    const allocation = allocations.find((item) => item._id === id);
-
-    if (!allocation) {
-      alert("Task not found. Please refresh the page.");
+  const openForm = async (id) => {
+    // New Task
+    if (!id) {
+      setForm({ id: null, d: blankForm(employees, projects) });
       return;
     }
 
-    const t = mapAllocation(allocation, projects, employees);
-
-    setForm({
-      id,
-      d: {
-        type: t.type,
-        project: t.projectId,
-        module: t.module,
-        desc: t.desc || "",
-        as: t.as,
-        pr: t.pr,
-        due: loc(t.due),
-        estH: String(Math.floor((t.est || 0) / 60)),
-        estM: String((t.est || 0) % 60),
-        slaO: t.slaO == null ? "" : String(t.slaO),
-      },
-    });
-  } catch (error) {
-    console.error("Failed to fetch task details:", error);
-    alert(
-      error.response?.data?.message ||
-      error.message ||
-      "Failed to load task details."
-    );
-  } finally {
-    setSaving(false);
-  }
-};
-
-  const setF = (k, v) => setForm((f) => ({ ...f, d: { ...f.d, [k]: v } }));
-
-const saveForm = async () => {
-  const d = form.d;
-
-  // Required field validation
-  if (!d.as) return alert("Please select an employee.");
-  if (!d.type) return alert("Please select task type.");
-  if (!d.project) return alert("Please select a project.");
-  if (!d.module) return alert("Please select task / module.");
-  if (!d.desc.trim()) return alert("Please enter task description.");
-  if (!d.pr) return alert("Please select priority.");
-
-  const dueMs = new Date(d.due).getTime();
-  if (!Number.isFinite(dueMs)) return alert("Please select a valid due date.");
-
-  const estimatedTime = Number(d.estH || 0) * 60 + Number(d.estM || 0);
-  if (!Number.isFinite(estimatedTime) || estimatedTime < 0) {
-    return alert("Please enter a valid estimated time.");
-  }
-
-  const selectedProject = projects.find((p) => p._id === d.project);
-  if (!selectedProject) return alert("Please select a valid project.");
-
-  const payload = {
-    employeeId: d.as,
-    taskType: d.type,
-    projectId: d.project,
-    task: d.module,
-    description: d.desc.trim(),
-    priority: d.pr,
-    dueDate: new Date(dueMs).toISOString(),
-    estimatedTime,
-    slaOverride: d.slaO === "" ? null : Number(d.slaO),
-  };
-   console.log(form.id); 
-  /* ----- EDIT: API connected ----- */
-  if (form.id) {
+    // Edit Task: Fetch latest data from backend
     try {
       setSaving(true);
-      const res = await api.patch(`/task-timesheets/${form.id}`, payload);
+
+      const res = await api.get("/task-timesheets");
+
       if (!res.data?.success) {
-        throw new Error(res.data?.message || "Task update failed.");
+        throw new Error(res.data?.message || "Failed to fetch task details.");
       }
 
-      mutate((n) => {
-        const t = find(n, form.id);
-        if (!t) return;
-        if (t.as !== d.as) {
-          addLog(t, "Allocated to " + empName(d.as));
-          t.asName = empName(d.as);
-        }
-        if (t.due !== dueMs) {
-          t.ack = 0;
-          t.snooze = 0;
-        }
-        Object.assign(t, {
-          type: d.type,
-          project: selectedProject.projectName,
-          projectId: d.project,
-          module: d.module,
-          desc: d.desc.trim(),
-          as: d.as,
-          pr: d.pr,
-          due: dueMs,
-          est: estimatedTime,
-          slaO: d.slaO,
-        });
-        addLog(t, "Task edited");
-      });
+      const allocations = res.data.taskAllocations || [];
 
-      setForm(null);
-      alert(res.data.message || "Task updated successfully.");
+      const allocation = allocations.find((item) => item._id === id);
+
+      if (!allocation) {
+        alert("Task not found. Please refresh the page.");
+        return;
+      }
+
+      const t = mapAllocation(allocation, projects, employees);
+
+      setForm({
+        id,
+        d: {
+          type: t.type,
+          project: t.projectId,
+          module: t.module,
+          desc: t.desc || "",
+          as: t.as,
+          pr: t.pr,
+          due: loc(t.due),
+          estH: String(Math.floor((t.est || 0) / 60)),
+          estM: String((t.est || 0) % 60),
+          slaO: t.slaO == null ? "" : String(t.slaO),
+        },
+      });
     } catch (error) {
-      console.error("Update task error:", error);
-      alert(error.response?.data?.message || error.message || "Failed to update task.");
+      console.error("Failed to fetch task details:", error);
+      alert(
+        error.response?.data?.message ||
+        error.message ||
+        "Failed to load task details."
+      );
     } finally {
       setSaving(false);
     }
-    return;
-  }
+  };
 
-  /* ----- CREATE: saved to the backend ----- */
-  try {
-    setSaving(true);
-    const res = await api.post("/task-timesheets", payload);
-    if (!res.data?.success) {
-      throw new Error(res.data?.message || "Task creation failed.");
+  const setF = (k, v) => setForm((f) => ({ ...f, d: { ...f.d, [k]: v } }));
+
+  const saveForm = async () => {
+    const d = form.d;
+
+    // Required field validation
+    if (!d.as) return alert("Please select an employee.");
+    if (!d.type) return alert("Please select task type.");
+    if (!d.project) return alert("Please select a project.");
+    if (!d.module) return alert("Please select task / module.");
+    if (!d.desc.trim()) return alert("Please enter task description.");
+    if (!d.pr) return alert("Please select priority.");
+
+    const dueMs = new Date(d.due).getTime();
+    if (!Number.isFinite(dueMs)) return alert("Please select a valid due date.");
+
+    const estimatedTime = Number(d.estH || 0) * 60 + Number(d.estM || 0);
+    if (!Number.isFinite(estimatedTime) || estimatedTime < 0) {
+      return alert("Please enter a valid estimated time.");
     }
-    const newTask = mapAllocation(res.data.taskAllocation, projects, employees);
-    newTask.log = [{ t: now(), m: "Task created, allocated to " + newTask.asName }];
-    setS((prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }));
-    setForm(null);
-    alert(res.data.message || "Task allocated successfully.");
-  } catch (error) {
-    console.error("Create task error:", error);
-    alert(error.response?.data?.message || error.message || "Failed to create task.");
-  } finally {
-    setSaving(false);
-  }
-};
+
+    const selectedProject = projects.find((p) => p._id === d.project);
+    if (!selectedProject) return alert("Please select a valid project.");
+
+    const payload = {
+      employeeId: d.as,
+      taskType: d.type,
+      projectId: d.project,
+      task: d.module,
+      description: d.desc.trim(),
+      priority: d.pr,
+      dueDate: new Date(dueMs).toISOString(),
+      estimatedTime,
+      slaOverride: d.slaO === "" ? null : Number(d.slaO),
+    };
+    console.log(form.id);
+    /* ----- EDIT: API connected ----- */
+    if (form.id) {
+      try {
+        setSaving(true);
+        const res = await api.patch(`/task-timesheets/${form.id}`, payload);
+        if (!res.data?.success) {
+          throw new Error(res.data?.message || "Task update failed.");
+        }
+
+        mutate((n) => {
+          const t = find(n, form.id);
+          if (!t) return;
+          if (t.as !== d.as) {
+            addLog(t, "Allocated to " + empName(d.as));
+            t.asName = empName(d.as);
+          }
+          if (t.due !== dueMs) {
+            t.ack = 0;
+            t.snooze = 0;
+          }
+          Object.assign(t, {
+            type: d.type,
+            project: selectedProject.projectName,
+            projectId: d.project,
+            module: d.module,
+            desc: d.desc.trim(),
+            as: d.as,
+            pr: d.pr,
+            due: dueMs,
+            est: estimatedTime,
+            slaO: d.slaO,
+          });
+          addLog(t, "Task edited");
+        });
+
+        setForm(null);
+        alert(res.data.message || "Task updated successfully.");
+      } catch (error) {
+        console.error("Update task error:", error);
+        alert(error.response?.data?.message || error.message || "Failed to update task.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    /* ----- CREATE: saved to the backend ----- */
+    try {
+      setSaving(true);
+      const res = await api.post("/task-timesheets", payload);
+      if (!res.data?.success) {
+        throw new Error(res.data?.message || "Task creation failed.");
+      }
+      const newTask = mapAllocation(res.data.taskAllocation, projects, employees);
+      newTask.log = [{ t: now(), m: "Task created, allocated to " + newTask.asName }];
+      setS((prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }));
+      setForm(null);
+      alert(res.data.message || "Task allocated successfully.");
+    } catch (error) {
+      console.error("Create task error:", error);
+      alert(error.response?.data?.message || error.message || "Failed to create task.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const dueCount = S.tasks.filter((t) => {
-  const reminder = reminderState[t.id];
+    const reminder = reminderState[t.id];
+
+    return (
+      t.st !== "Done" &&
+      !reminder?.acknowledged &&
+      now() >= t.due &&
+      now() >= (reminder?.snoozeUntil || 0)
+    );
+  }).length;
 
   return (
-    t.st !== "Done" &&
-    !reminder?.acknowledged &&
-    now() >= t.due &&
-    now() >= (reminder?.snoozeUntil || 0)
-  );
-}).length;
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 via-white to-sky-50 p-4 text-slate-800 sm:p-6 lg:p-8">
+      <style>{`
+        @keyframes tmGoldFlow { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+        @media (prefers-reduced-motion: reduce) { .tm-anim { animation: none !important; } }
+      `}</style>
 
-  return (
-    <div className="tm">
-      <style>{CSS}</style>
-
-      {dueCount > 0 && (
-        <div className="banner" onClick={() => setTab("rem")}>
-          🔔 {dueCount} reminder{dueCount > 1 ? "s" : ""} due
-        </div>
-      )}
-
-      <header>
-        <h1>✅ Task Manager</h1>
-        <nav>
-          {TABS.map(([k, l]) => (
-            <button key={k} className={k === tab ? "on" : ""} onClick={() => setTab(k)}>
-              {l}
-            </button>
-          ))}
-        </nav>
-        <button className="btn" onClick={() => openForm(null)}>
-          + New task
-        </button>
-      </header>
-
-      <main className={tab === "tasks" ? "wide" : ""}>
-        {loadError && (tab === "dash" || tab === "tasks") && (
-          <p className="bad" style={{ marginTop: 0 }}>
-            {loadError}
-          </p>
-        )}
-        {tab === "dash" && <Dashboard S={S} employees={employees} />}
-        {tab === "tasks" && (
-          <Tasks
-            S={S}
-            employees={employees}
-            fAs={fAs}
-            fSt={fSt}
-            setFAs={setFAs}
-            setFSt={setFSt}
-            upd={upd}
-            del={del}
-            openForm={openForm}
-            openLog={setLogId}
-          />
-        )}
-{tab === "rem" && (
-  <Reminders
-    notifications={companyNotifications}
-    loading={notificationsLoading}
-    error={notificationError}
-  />
-)}
-        {tab === "esc" && <Escalations S={demo} mutate={mutateDemo} />}
-      </main>
-
-      {form && (
-        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setForm(null)}>
-          <div className="dlg">
-            <h2>{form.id ? "Edit" : "New"} task</h2>
-
-            <label>Task type</label>
-            <select value={form.d.type} onChange={(e) => setF("type", e.target.value)}>
-              {TASK_TYPES.map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-
-            <label>Project name</label>
-            <select
-              value={form.d.project}
-              onChange={(e) => setF("project", e.target.value)}
-              disabled={projectsLoading || projects.length === 0}
-            >
-              {projectsLoading ? (
-                <option value="">Loading projects...</option>
-              ) : projects.length === 0 ? (
-                <option value="">No active projects found</option>
-              ) : (
-                projects.map((p) => (
-                  <option key={p._id} value={p._id}>
-                    {p.projectName}
-                  </option>
-                ))
-              )}
-            </select>
-
-            <label>Task / Module</label>
-            <select value={form.d.module} onChange={(e) => setF("module", e.target.value)}>
-              {MODULES.map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-
-            <label>Description</label>
-            <textarea rows={2} value={form.d.desc} onChange={(e) => setF("desc", e.target.value)} />
-
-            <label>Allocate to</label>
-            <select value={form.d.as} onChange={(e) => setF("as", e.target.value)} disabled={employeesLoading}>
-              {employeesLoading ? (
-                <option value="">Loading employees...</option>
-              ) : employees.length === 0 ? (
-                <option value="">No subordinate employees found</option>
-              ) : (
-                employees.map((emp) => (
-                  <option key={emp._id} value={emp._id}>
-                    {emp.name}
-                  </option>
-                ))
-              )}
-            </select>
-
-            <label>Priority</label>
-            <select value={form.d.pr} onChange={(e) => setF("pr", e.target.value)}>
-              {PR.map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-
-            <label>Due date</label>
-            <input type="datetime-local" value={form.d.due} onChange={(e) => setF("due", e.target.value)} />
-
-            <label>Estimated time</label>
-            <div className="row" style={{ marginBottom: 0, flexWrap: "nowrap" }}>
-              <select value={form.d.estH} onChange={(e) => setF("estH", e.target.value)}>
-                {HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {h} hours
-                  </option>
-                ))}
-              </select>
-              <select value={form.d.estM} onChange={(e) => setF("estM", e.target.value)}>
-                {MINS.map((m) => (
-                  <option key={m} value={m}>
-                    {m} minutes
-                  </option>
-                ))}
-              </select>
+      <motion.div
+        className={`mx-auto space-y-6 ${tab === "tasks" ? "max-w-[1600px]" : "max-w-7xl"}`}
+        initial={reduce ? false : { opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, ease: "easeOut" }}
+      >
+        {/* ================= HERO ================= */}
+        <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0b2f45] via-[#14506f] to-[#348aaf] p-6 text-white shadow-[0_20px_50px_-15px_rgba(11,47,69,0.6)] sm:p-8">
+          <div className="relative flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+            <div>
+              <p className="text-sm font-medium text-amber-200">Manager Workspace</p>
+              <h1 className="mt-2 font-serif text-3xl font-bold tracking-tight sm:text-4xl">
+                Task Manager
+              </h1>
+              <p className="mt-2 max-w-md text-sm text-sky-100">
+                Allocate tasks, track progress and keep SLAs on target.
+              </p>
             </div>
 
-            <label>SLA override in hours (blank = priority default)</label>
-            <input
-              type="number"
-              min="1"
-              value={form.d.slaO}
-              onChange={(e) => setF("slaO", e.target.value)}
-            />
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <nav className="flex flex-wrap gap-1 rounded-xl border border-white/20 bg-white/10 p-1 backdrop-blur-md">
+                {TABS.map(([k, l]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setTab(k)}
+                    className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                      k === tab
+                        ? "bg-white text-[#0b2f45] shadow"
+                        : "text-sky-100 hover:bg-white/15"
+                    }`}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </nav>
 
-            <div className="row" style={{ marginTop: 14, justifyContent: "flex-end" }}>
-              <button className="btn g" onClick={() => setForm(null)}>
-                Cancel
-              </button>
-              <button
-                className="btn"
-                onClick={saveForm}
-                disabled={saving || employeesLoading || projectsLoading || employees.length === 0 || projects.length === 0}
+              <motion.button
+                type="button"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => openForm(null)}
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/15 px-5 py-3 text-sm font-bold text-white shadow-lg backdrop-blur-md transition hover:bg-white/25"
               >
-                {saving ? "Saving..." : "Save"}
-              </button>
+                <Plus size={18} />
+                New task
+              </motion.button>
             </div>
           </div>
-        </div>
-      )}
 
-      {logId && <LogDialog S={S} id={logId} onClose={() => setLogId(null)} />}
+          <div
+            className="tm-anim absolute inset-x-0 bottom-0 h-1 bg-[length:200%_100%] [animation:tmGoldFlow_4s_linear_infinite]"
+            style={{
+              backgroundImage:
+                "linear-gradient(90deg,#b45309,#fde68a,#f59e0b,#fef3c7,#b45309)",
+            }}
+          />
+        </header>
+
+        {/* ================= DUE BANNER ================= */}
+        <AnimatePresence>
+          {dueCount > 0 && (
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              onClick={() => setTab("rem")}
+              className="flex w-full items-center gap-3 overflow-hidden rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-left text-sm font-semibold text-amber-900 shadow-sm transition hover:bg-amber-100"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <Bell size={18} />
+              </span>
+              {dueCount} reminder{dueCount > 1 ? "s" : ""} due
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {loadError && (tab === "dash" || tab === "tasks") && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="overflow-hidden rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800"
+            >
+              {loadError}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ================= TABS ================= */}
+        <main>
+          {tab === "dash" && <Dashboard S={S} employees={employees} />}
+          {tab === "tasks" && (
+            <Tasks
+              S={S}
+              employees={employees}
+              fAs={fAs}
+              fSt={fSt}
+              setFAs={setFAs}
+              setFSt={setFSt}
+              upd={upd}
+              del={del}
+              openForm={openForm}
+              openLog={setLogId}
+            />
+          )}
+          {tab === "rem" && (
+            <Reminders
+              notifications={companyNotifications}
+              loading={notificationsLoading}
+              error={notificationError}
+            />
+          )}
+          {tab === "esc" && (
+  <Escalations
+    S={demo}
+    mutate={mutateDemo}
+    employees={employees}
+    employeesLoading={employeesLoading}
+  />
+)}
+        </main>
+      </motion.div>
+
+      {/* ================= TASK FORM DIALOG ================= */}
+      <AnimatePresence>
+        {form && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-6"
+            onMouseDown={(e) => e.target === e.currentTarget && setForm(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 20 }}
+              transition={{ duration: 0.25 }}
+              className="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-4 bg-gradient-to-r from-[#0b2f45] to-[#14506f] px-5 py-4 text-white">
+                <h2 className="text-lg font-bold">{form.id ? "Edit" : "New"} task</h2>
+                <button
+                  type="button"
+                  onClick={() => setForm(null)}
+                  className="rounded-lg bg-white/15 p-2 text-white transition hover:bg-white/25"
+                  title="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="grid flex-1 gap-4 overflow-y-auto p-5">
+                <Field label="Task type">
+                  <select
+                    className={inputCls}
+                    value={form.d.type}
+                    onChange={(e) => setF("type", e.target.value)}
+                  >
+                    {TASK_TYPES.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field label="Project name">
+                  <select
+                    className={inputCls}
+                    value={form.d.project}
+                    onChange={(e) => setF("project", e.target.value)}
+                    disabled={projectsLoading || projects.length === 0}
+                  >
+                    {projectsLoading ? (
+                      <option value="">Loading projects...</option>
+                    ) : projects.length === 0 ? (
+                      <option value="">No active projects found</option>
+                    ) : (
+                      projects.map((p) => (
+                        <option key={p._id} value={p._id}>
+                          {p.projectName}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </Field>
+
+                <Field label="Task / Module">
+                  <select
+                    className={inputCls}
+                    value={form.d.module}
+                    onChange={(e) => setF("module", e.target.value)}
+                  >
+                    {MODULES.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field label="Description">
+                  <textarea
+                    rows={2}
+                    className={inputCls}
+                    value={form.d.desc}
+                    onChange={(e) => setF("desc", e.target.value)}
+                  />
+                </Field>
+
+                <Field label="Allocate to">
+                  <select
+                    className={inputCls}
+                    value={form.d.as}
+                    onChange={(e) => setF("as", e.target.value)}
+                    disabled={employeesLoading}
+                  >
+                    {employeesLoading ? (
+                      <option value="">Loading employees...</option>
+                    ) : employees.length === 0 ? (
+                      <option value="">No subordinate employees found</option>
+                    ) : (
+                      employees.map((emp) => (
+                        <option key={emp._id} value={emp._id}>
+                          {emp.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </Field>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Priority">
+                    <select
+                      className={inputCls}
+                      value={form.d.pr}
+                      onChange={(e) => setF("pr", e.target.value)}
+                    >
+                      {PR.map((p) => (
+                        <option key={p}>{p}</option>
+                      ))}
+                    </select>
+                  </Field>
+
+                  <Field label="Due date">
+                    <input
+                      type="datetime-local"
+                      className={inputCls}
+                      value={form.d.due}
+                      onChange={(e) => setF("due", e.target.value)}
+                    />
+                  </Field>
+                </div>
+
+                <Field label="Estimated time">
+                  <div className="flex items-center gap-2">
+                    <select
+                      className={`${inputCls} w-full`}
+                      value={form.d.estH}
+                      onChange={(e) => setF("estH", e.target.value)}
+                    >
+                      {HOURS.map((h) => (
+                        <option key={h} value={h}>
+                          {h} hours
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className={`${inputCls} w-full`}
+                      value={form.d.estM}
+                      onChange={(e) => setF("estM", e.target.value)}
+                    >
+                      {MINS.map((m) => (
+                        <option key={m} value={m}>
+                          {m} minutes
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </Field>
+
+                <Field label="SLA override in hours (blank = priority default)">
+                  <input
+                    type="number"
+                    min="1"
+                    className={inputCls}
+                    value={form.d.slaO}
+                    onChange={(e) => setF("slaO", e.target.value)}
+                  />
+                </Field>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3">
+                <Btn variant="ghost" onClick={() => setForm(null)}>
+                  Cancel
+                </Btn>
+                <Btn
+                  onClick={saveForm}
+                  disabled={
+                    saving ||
+                    employeesLoading ||
+                    projectsLoading ||
+                    employees.length === 0 ||
+                    projects.length === 0
+                  }
+                >
+                  {saving && <Loader2 size={15} className="animate-spin" />}
+                  {saving ? "Saving..." : "Save"}
+                </Btn>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {logId && <LogDialog S={S} id={logId} onClose={() => setLogId(null)} />}
+      </AnimatePresence>
     </div>
   );
 }
 
 /* ---------- Dashboard (real data) ---------- */
+function StatCard({ label, value, tone }) {
+  const color =
+    value && tone === "bad"
+      ? "text-rose-600"
+      : value && tone === "warn"
+      ? "text-amber-600"
+      : "text-[#0b2f45]";
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.5 }}
+      whileHover={{ y: -4 }}
+      className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_10px_30px_-12px_rgba(15,42,67,0.3)]"
+    >
+      <span className="text-sm font-medium text-slate-600">{label}</span>
+      <p className={`mt-3 font-serif text-3xl font-bold ${color}`}>{value}</p>
+      <span className="absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r from-transparent via-amber-400 to-transparent" />
+    </motion.div>
+  );
+}
+
 function Dashboard({ S, employees }) {
   const T = S.tasks,
     I = T.map((t) => info(t, S)),
@@ -775,136 +1053,183 @@ function Dashboard({ S, employees }) {
   const nameOf = (t) => employees.find((e) => e._id === t.as)?.name || t.asName || "Unknown";
 
   return (
-    <>
-      <div className="grid">
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
         {stats.map(([l, v, k]) => (
-          <div className="card stat" key={l}>
-            <b className={v ? k : ""}>{v}</b>
-            <span>{l}</span>
-          </div>
+          <StatCard key={l} label={l} value={v} tone={k} />
         ))}
       </div>
-      <div className="two">
-        <div className="card">
-          <h2>By status</h2>
-          {ST.map((s) => {
-            const n = T.filter((t) => t.st === s).length;
-            return (
-              <div className="line" key={s}>
-                <span style={{ width: 100 }}>{s}</span>
-                <div className="bar" style={{ flex: 1, alignSelf: "center" }}>
-                  <i style={{ width: (n / max) * 100 + "%" }} />
-                </div>
-                <b>{n}</b>
-              </div>
-            );
-          })}
-        </div>
-        <div className="card">
-          <h2>Workload</h2>
-          {employees.length ? (
-            employees.map((emp) => {
-              const a = T.filter((t) => t.as === emp._id && t.st !== "Done").length;
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Panel title="By status">
+          <div className="space-y-4">
+            {ST.map((s) => {
+              const n = T.filter((t) => t.st === s).length;
               return (
-                <div className="line" key={emp._id}>
-                  <span>{emp.name}</span>
-                  <span>{a} open</span>
+                <div key={s} className="flex items-center gap-3">
+                  <span className="w-24 text-sm font-medium text-slate-700">{s}</span>
+                  <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-200">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: (n / max) * 100 + "%" }}
+                      transition={{ duration: 0.7, ease: "easeOut" }}
+                      className="h-full rounded-full bg-gradient-to-r from-sky-700 to-sky-400"
+                    />
+                  </div>
+                  <b className="w-6 text-right text-sm text-[#0b2f45]">{n}</b>
                 </div>
               );
-            })
+            })}
+          </div>
+        </Panel>
+
+        <Panel title="Workload">
+          {employees.length ? (
+            <div className="divide-y divide-slate-200">
+              {employees.map((emp) => {
+                const a = T.filter((t) => t.as === emp._id && t.st !== "Done").length;
+                return (
+                  <div key={emp._id} className="flex items-center justify-between py-2.5">
+                    <span className="text-sm font-medium text-slate-800">{emp.name}</span>
+                    <Chip tone={a ? "sky" : "slate"}>{a} open</Chip>
+                  </div>
+                );
+              })}
+            </div>
           ) : (
-            <span className="mut">No employees found.</span>
+            <Muted>No employees found.</Muted>
           )}
-        </div>
-        <div className="card">
-          <h2>Needs attention</h2>
+        </Panel>
+
+        <Panel title="Needs attention">
           {att.length ? (
-            att.map((t) => (
-              <div className="line" key={t.id}>
-                <span>
-                  {nm(t)}
-                  <br />
-                  <span className="mut">
-                    {nameOf(t)} · due {fmt(t.due)}
+            <div className="divide-y divide-slate-200">
+              {att.map((t) => (
+                <div key={t.id} className="flex items-start justify-between gap-3 py-2.5">
+                  <span className="min-w-0 text-sm">
+                    <span className="block truncate font-semibold text-[#0b2f45]">{nm(t)}</span>
+                    <span className="text-xs text-slate-500">
+                      {nameOf(t)} · due {fmt(t.due)}
+                    </span>
                   </span>
-                </span>
-                <SlaTag t={t} S={S} />
-              </div>
-            ))
+                  <SlaTag t={t} S={S} />
+                </div>
+              ))}
+            </div>
           ) : (
-            <span className="mut">Nothing overdue 🎉</span>
+            <Muted>Nothing overdue 🎉</Muted>
           )}
-        </div>
+        </Panel>
       </div>
-    </>
+    </div>
   );
 }
 
 /* ---------- Tasks (real data) ---------- */
+const rowTone = (t, i) => {
+  if (t.st === "Done") return "bg-green-50 hover:bg-green-100";
+  if (i.breach || i.overdue) return "bg-red-50 hover:bg-red-100";
+  if (t.st === "Blocked") return "bg-orange-50 hover:bg-orange-100";
+  return "bg-yellow-50 hover:bg-yellow-100";
+};
+
 function Tasks({ S, employees, fAs, fSt, setFAs, setFSt, upd, del, openForm, openLog }) {
   const L = S.tasks.filter((t) => (!fAs || t.as === fAs) && (!fSt || t.st === fSt));
+  const heads = [
+    "Task type",
+    "Project name",
+    "Task / Module",
+    "Description",
+    "Allocate to",
+    "Priority",
+    "Status",
+    "Progress",
+    "Due date",
+    "Estimated time",
+    "SLA",
+    "Action",
+  ];
+
   return (
-    <>
-      <div className="row">
-        <select value={fAs} onChange={(e) => setFAs(e.target.value)}>
-          <option value="">All assignees</option>
-          {employees.map((emp) => (
-            <option key={emp._id} value={emp._id}>
-              {emp.name}
-            </option>
-          ))}
-        </select>
-        <select value={fSt} onChange={(e) => setFSt(e.target.value)}>
-          <option value="">All statuses</option>
-          {ST.map((p) => (
-            <option key={p}>{p}</option>
-          ))}
-        </select>
-        <span className="mut">Change assignee or status inline to allocate and track.</span>
+    <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_20px_50px_-20px_rgba(15,42,67,0.35)]">
+      <div className="flex flex-col gap-4 border-b border-slate-200 bg-gradient-to-r from-white to-sky-50/60 p-5 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h2 className="font-serif text-xl font-bold text-[#0b2f45]">Allocated Tasks</h2>
+          <p className="text-sm text-slate-600">
+            {L.length} task(s) · change assignee or status inline to allocate and track
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <Field label="Assignee">
+            <select
+              className={`${inputCls} w-full sm:w-52`}
+              value={fAs}
+              onChange={(e) => setFAs(e.target.value)}
+            >
+              <option value="">All assignees</option>
+              {employees.map((emp) => (
+                <option key={emp._id} value={emp._id}>
+                  {emp.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Status">
+            <select
+              className={`${inputCls} w-full sm:w-44`}
+              value={fSt}
+              onChange={(e) => setFSt(e.target.value)}
+            >
+              <option value="">All statuses</option>
+              {ST.map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
       </div>
-      <div className="card wrap">
-        <table>
-          <thead>
+
+      <div className="max-h-[640px] overflow-auto">
+        <table className="w-full min-w-[1700px] text-left text-sm text-slate-800">
+          <thead className="sticky top-0 z-20 bg-gradient-to-r from-[#0b2f45] to-[#14506f] text-xs uppercase tracking-wide text-white">
             <tr>
-              <th>Task type</th>
-              <th>Project name</th>
-              <th>Task / Module</th>
-              <th>Description</th>
-              <th>Allocate to</th>
-              <th>Priority</th>
-              <th>Status</th>
-              <th>Progress</th>
-              <th style={{ whiteSpace: "nowrap" }}>Due date</th>
-              <th style={{ whiteSpace: "nowrap" }}>Estimated time</th>
-              <th>SLA</th>
-              <th></th>
+              {heads.map((h) => (
+                <th key={h} className="whitespace-nowrap px-4 py-4 font-semibold">
+                  {h}
+                </th>
+              ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="divide-y divide-slate-200">
             {L.map((t) => {
               const i = info(t, S);
+              const progress = getProgress(t);
               return (
-                <tr key={t.id}>
-                  <td>{t.type}</td>
-                  <td>
-                    <b>{t.project}</b>
+                <tr key={t.id} className={`align-middle transition-colors ${rowTone(t, i)}`}>
+                  <td className="whitespace-nowrap px-4 py-4">{t.type}</td>
+                  <td className="whitespace-nowrap px-4 py-4 font-semibold text-[#0b2f45]">
+                    {t.project}
                   </td>
-                  <td>
-                    {t.module}
+                  <td className="px-4 py-4">
+                    <span className="font-medium">{t.module}</span>
                     {i.escd && (
-                      <>
-                        <br />
-                        <span className="tag bad">Escalated → {S.esc[t.pr].to}</span>
-                      </>
+                      <div className="mt-1">
+                        <Chip tone="rose">Escalated → {S.esc[t.pr].to}</Chip>
+                      </div>
                     )}
                   </td>
-                  <td>
-                    <div className="clip" title={t.desc}>
+                  <td className="px-4 py-4">
+                    <div className="max-w-[220px] truncate" title={t.desc}>
                       {t.desc || "—"}
                     </div>
                   </td>
-                  <td>
-                    <select value={t.as} onChange={(e) => upd(t.id, "as", e.target.value)}>
+                  <td className="px-4 py-4">
+                    <select
+                      className={`${inputCls} w-full min-w-[160px]`}
+                      value={t.as}
+                      onChange={(e) => upd(t.id, "as", e.target.value)}
+                    >
                       {!employees.some((e) => e._id === t.as) && (
                         <option value={t.as}>{t.asName || "Unknown"}</option>
                       )}
@@ -915,50 +1240,72 @@ function Tasks({ S, employees, fAs, fSt, setFAs, setFSt, upd, del, openForm, ope
                       ))}
                     </select>
                   </td>
-                  <td>{t.pr}</td>
-                  <td>
-                    <select value={t.st} onChange={(e) => upd(t.id, "st", e.target.value)}>
-                      {ST.map((p) => (
-                        <option key={p}>{p}</option>
-                      ))}
-                    </select>
+                  <td className="px-4 py-4">
+                    <Chip tone={priorityTone[t.pr] || "slate"}>{t.pr}</Chip>
                   </td>
-                  <td style={{ width: 110 }}>
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      step="10"
-                      value={t.pg}
-                      style={{ width: 80, padding: 0 }}
-                      onChange={(e) => upd(t.id, "pg", +e.target.value)}
-                    />{" "}
-                    {t.pg}%
+                  <td className="px-4 py-4">
+                    <div className="flex flex-col items-start gap-1.5">
+                      <Chip tone={statusTone[t.st] || "slate"}>{t.st}</Chip>
+                      <select
+                        className={`${inputCls} w-full min-w-[140px] py-1.5`}
+                        value={t.st}
+                        onChange={(e) => upd(t.id, "st", e.target.value)}
+                      >
+                        {ST.map((p) => (
+                          <option key={p}>{p}</option>
+                        ))}
+                      </select>
+                    </div>
                   </td>
-                  <td className={i.overdue ? "bad" : ""} style={{ whiteSpace: "nowrap" }}>
+                  <td className="px-4 py-4" style={{ minWidth: 150 }}>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={progress}
+                        // disabled
+                        className="w-24 cursor-default accent-sky-600"
+                      />
+                      <span className="w-10 text-xs font-semibold text-slate-700">
+                        {progress}%
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    className={`whitespace-nowrap px-4 py-4 font-medium ${
+                      i.overdue ? "text-rose-600" : ""
+                    }`}
+                  >
                     {fmt(t.due)}
                   </td>
-                  <td style={{ whiteSpace: "nowrap" }}>{fmtEst(t.est)}</td>
-                  <td style={{ whiteSpace: "nowrap", minWidth: 150 }}>
+                  <td className="whitespace-nowrap px-4 py-4 font-semibold">{fmtEst(t.est)}</td>
+                  <td className="whitespace-nowrap px-4 py-4" style={{ minWidth: 150 }}>
                     <SlaTag t={t} S={S} />
                   </td>
-                  <td style={{ whiteSpace: "nowrap" }}>
-                    <button className="btn g s" onClick={() => openForm(t.id)}>
-                      Edit
-                    </button>{" "}
-                    <button className="btn g s" onClick={() => openLog(t.id)}>
-                      Log
-                    </button>{" "}
-                    <button className="btn g s" onClick={() => del(t.id)}>
-                      ✕
-                    </button>
+                  <td className="whitespace-nowrap px-4 py-4">
+                    <div className="flex items-center gap-2">
+                      <Btn variant="ghost" small onClick={() => openForm(t.id)}>
+                        <Pencil size={13} />
+                        Edit
+                      </Btn>
+                      <Btn variant="ghost" small onClick={() => openLog(t.id)}>
+                        <History size={13} />
+                        Log
+                      </Btn>
+                      <Btn variant="danger" small onClick={() => del(t.id)} title="Delete">
+                        <Trash2 size={13} />
+                      </Btn>
+                    </div>
                   </td>
                 </tr>
               );
             })}
             {!L.length && (
               <tr>
-                <td colSpan={12} className="mut">
+                <td colSpan={12} className="py-20 text-center text-slate-600">
+                  <ClipboardList className="mx-auto mb-2 text-slate-400" size={28} />
                   No tasks.
                 </td>
               </tr>
@@ -966,7 +1313,7 @@ function Tasks({ S, employees, fAs, fSt, setFAs, setFSt, upd, del, openForm, ope
           </tbody>
         </table>
       </div>
-    </>
+    </section>
   );
 }
 
@@ -979,135 +1326,150 @@ function Reminders({ notifications, loading, error }) {
   );
 
   return (
-    <div className="card">
-      <h2>Reminders</h2>
-
-      <p className="mut">
-        Notifications for all employees in your company.
-      </p>
-
+    <Panel
+      title="Reminders"
+      subtitle="Notifications for all employees in your company."
+    >
       {loading ? (
-        <span className="mut">Loading company notifications...</span>
-      ) : error ? (
-        <span className="bad">{error}</span>
-      ) : L.length ? (
-        L.map((notification) => {
-          const acknowledged =
-            notification.isAcknowledged === true;
-
-          const dueDate = notification.dueDate
-            ? new Date(notification.dueDate).getTime()
-            : null;
-
-          const isDue = dueDate && now() >= dueDate;
-
-          const task = notification.taskAllocationId || {};
-
-          const employeeName =
-            notification.employeeId?.name || "Unknown Employee";
-
-          return (
-            <div className="line" key={notification._id}>
-              <span>
-                <b>{employeeName}</b>
-
-                <br />
-
-                <span className="mut">
-                  Task: {task.task || task.description || "Assigned Task"}
-                </span>
-
-                <br />
-
-                <span className="mut">
-                  {notification.title || "Task Due"}
-                </span>
-
-                <br />
-
-                <span className="mut">
-                  {notification.message || ""}
-                </span>
-
-                <br />
-
-                <span className="mut">
-                  Fires: {dueDate ? fmt(dueDate) : "—"}
-                </span>
-              </span>
-
-              <span>
-                {acknowledged ? (
-                  <span className="tag ok">Acknowledged</span>
-                ) : isDue ? (
-                  <span className="tag warn">Snoozed</span>
-                ) : (
-                  <span className="tag">Scheduled</span>
-                )}
-              </span>
-            </div>
-          );
-        })
-      ) : (
-        <span className="mut">
-          No company notifications found.
+        <span className="inline-flex items-center gap-2 text-sm text-slate-600">
+          <Loader2 size={15} className="animate-spin text-sky-600" />
+          Loading company notifications...
         </span>
+      ) : error ? (
+        <span className="text-sm font-medium text-rose-700">{error}</span>
+      ) : L.length ? (
+        <div className="grid gap-3">
+          {L.map((notification) => {
+            const acknowledged = notification.isAcknowledged === true;
+
+            const dueDate = notification.dueDate
+              ? new Date(notification.dueDate).getTime()
+              : null;
+
+            const isDue = dueDate && now() >= dueDate;
+
+            const task = notification.taskAllocationId || {};
+
+            const employeeName =
+              notification.employeeId?.name || "Unknown Employee";
+
+            return (
+              <motion.div
+                key={notification._id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                className={`flex items-start justify-between gap-4 rounded-2xl border p-4 ${
+                  acknowledged
+                    ? "border-emerald-200 bg-emerald-50"
+                    : isDue
+                    ? "border-amber-300 bg-amber-50"
+                    : "border-slate-200 bg-slate-50"
+                }`}
+              >
+                <div className="min-w-0 space-y-0.5 text-sm">
+                  <b className="text-[#0b2f45]">{employeeName}</b>
+                  <p className="text-slate-600">
+                    Task: {task.task || task.description || "Assigned Task"}
+                  </p>
+                  <p className="font-medium text-slate-700">
+                    {notification.title || "Task Due"}
+                  </p>
+                  <p className="text-slate-600">{notification.message || ""}</p>
+                  <p className="pt-1 text-xs text-slate-500">
+                    Fires: {dueDate ? fmt(dueDate) : "—"}
+                  </p>
+                </div>
+
+                <span className="shrink-0">
+                  {acknowledged ? (
+                    <Chip tone="emerald">Acknowledged</Chip>
+                  ) : isDue ? (
+                    <Chip tone="amber">Snoozed</Chip>
+                  ) : (
+                    <Chip tone="slate">Scheduled</Chip>
+                  )}
+                </span>
+              </motion.div>
+            );
+          })}
+        </div>
+      ) : (
+        <Muted>No company notifications found.</Muted>
       )}
-    </div>
+    </Panel>
   );
 }
 
 /* ---------- Escalations (demo data) ---------- */
-function Escalations({ S, mutate }) {
+function Escalations({ S, mutate, employees, employeesLoading }) {
   const L = S.tasks.filter((t) => info(t, S).escd);
   return (
-    <div className="two">
-      <div className="card">
-        <h2>Escalation rules</h2>
-        <p className="mut">
-          If a task stays open this many hours after its SLA deadline, it escalates to the person below.
-        </p>
-        {PR.map((p) => (
-          <div className="line" key={p}>
-            <b style={{ width: 70 }}>{p}</b>
-            <span>
-              after{" "}
-              <input
-                type="number"
-                min="0"
-                value={S.esc[p].after}
-                style={{ width: 60 }}
-                onChange={(e) => mutate((n) => void (n.esc[p].after = +e.target.value))}
-              />{" "}
-              h →{" "}
-              <select value={S.esc[p].to} onChange={(e) => mutate((n) => void (n.esc[p].to = e.target.value))}>
-                {S.team.map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
-              </select>
-            </span>
-          </div>
-        ))}
-      </div>
-      <div className="card">
-        <h2>Currently escalated ({L.length})</h2>
-        {L.length ? (
-          L.map((t) => (
-            <div className="line" key={t.id}>
-              <span>
-                <b>{nm(t)}</b>
-                <br />
-                <span className="mut">
-                  {t.as} · {t.pr}
-                </span>
+    <div className="grid gap-6 lg:grid-cols-2">
+      <Panel
+        title="Escalation rules"
+        subtitle="If a task stays open this many hours after its SLA deadline, it escalates to the person below."
+      >
+        <div className="divide-y divide-slate-200">
+          {PR.map((p) => (
+            <div key={p} className="flex flex-wrap items-center gap-3 py-3">
+              <span className="w-24">
+                <Chip tone={priorityTone[p]}>{p}</Chip>
               </span>
-              <span className="tag bad">→ {S.esc[t.pr].to}</span>
+              <span className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                after
+                <input
+                  type="number"
+                  min="0"
+                  value={S.esc[p].after}
+                  className={`${inputCls} w-20`}
+                  onChange={(e) => mutate((n) => void (n.esc[p].after = +e.target.value))}
+                />
+                h →
+                <select
+  className={inputCls}
+  value={S.esc[p].to}
+  onChange={(e) =>
+    mutate((n) => void (n.esc[p].to = e.target.value))
+  }
+  disabled={employeesLoading || employees.length === 0}
+>
+  {employeesLoading ? (
+    <option value="">Loading employees...</option>
+  ) : employees.length === 0 ? (
+    <option value="">No subordinate employees found</option>
+  ) : (
+    employees.map((emp) => (
+      <option key={emp._id} value={emp.name}>
+        {emp.name}
+      </option>
+    ))
+  )}
+</select>
+              </span>
             </div>
-          ))
+          ))}
+        </div>
+      </Panel>
+
+      <Panel title={`Currently escalated (${L.length})`}>
+        {L.length ? (
+          <div className="divide-y divide-slate-200">
+            {L.map((t) => (
+              <div key={t.id} className="flex items-center justify-between gap-3 py-3">
+                <span className="text-sm">
+                  <b className="block text-[#0b2f45]">{nm(t)}</b>
+                  <span className="text-xs text-slate-500">
+                    {t.as} · {t.pr}
+                  </span>
+                </span>
+                <Chip tone="rose">→ {S.esc[t.pr].to}</Chip>
+              </div>
+            ))}
+          </div>
         ) : (
-          <span className="mut">No active escalations.</span>
+          <Muted>No active escalations.</Muted>
         )}
-      </div>
+      </Panel>
     </div>
   );
 }
@@ -1117,22 +1479,54 @@ function LogDialog({ S, id, onClose }) {
   const t = S.tasks.find((x) => x.id === id);
   if (!t) return null;
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dlg">
-        <h2>{nm(t)}</h2>
-        {t.desc && <p className="mut">{t.desc}</p>}
-        {t.log.map((l, k) => (
-          <div className="line" key={k}>
-            <span>{l.m}</span>
-            <span className="mut">{fmt(l.t)}</span>
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-6"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 20 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.94, y: 20 }}
+        transition={{ duration: 0.25 }}
+        className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-4 bg-gradient-to-r from-[#0b2f45] to-[#14506f] px-5 py-4 text-white">
+          <div className="min-w-0">
+            <h2 className="truncate text-lg font-bold">{nm(t)}</h2>
+            {t.desc && <p className="mt-1 text-sm text-sky-100">{t.desc}</p>}
           </div>
-        ))}
-        <div className="row" style={{ marginTop: 12, justifyContent: "flex-end" }}>
-          <button className="btn" onClick={onClose}>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-white/15 p-2 text-white transition hover:bg-white/25"
+            title="Close"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex-1 divide-y divide-slate-200 overflow-y-auto px-5 py-2">
+          {t.log.map((l, k) => (
+            <div key={k} className="flex items-center justify-between gap-3 py-3 text-sm">
+              <span className="font-medium text-slate-800">{l.m}</span>
+              <span className="shrink-0 text-xs text-slate-500">{fmt(l.t)}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex justify-end border-t border-slate-200 bg-slate-50 px-5 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-[#0b2f45] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#14506f]"
+          >
             Close
           </button>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

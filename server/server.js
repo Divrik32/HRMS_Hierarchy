@@ -24,6 +24,7 @@ import dashboardRoutes from "./routes/dashboardRoutes.js";
 import compOffNewRoutes from "./routes/compOffRoutesNew.js";
 import taskTimesheetRoutes from "./routes/taskTimesheetRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
+import taskPriorityRoutes from "./routes/taskPriorityRoutes.js";
 import { startTaskDueNotificationJob } from "./jobs/taskDueNotificationJob.js";
 import { startWeeklyTimesheetReminderCron } from "./services/weeklyTimesheetReminder.js";
 import { startLeaveAccrualJob } from "./jobs/leaveAccrualJob.js";
@@ -81,6 +82,7 @@ app.use("/api/comp-off-new", compOffNewRoutes);
 app.use("/api/task-timesheets", taskTimesheetRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/task-priority", taskPriorityRoutes);
 // Test route
 app.get("/", (req, res) => {
   res.json({
