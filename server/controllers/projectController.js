@@ -225,20 +225,27 @@ export const createProject = async (req, res) => {
 // =====================================================
 export const getAllProjects = async (req, res) => {
   try {
-    const filter = {};
+    let companyId;
 
-    if (req.query.companyId) {
-      if (!isValidId(req.query.companyId)) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid company ID",
-        });
-      }
-
-      filter.companyId = req.query.companyId;
+    if (req.user?.role === "employee") {
+      companyId = req.user.companyId;
+    } else if (req.user?.role === "superadmin") {
+      companyId = req.companyId;
+    } else {
+      return res.status(403).json({
+        success: false,
+        message: "Access denied.",
+      });
     }
 
-    const projects = await Project.find(filter)
+    if (!companyId || !isValidId(companyId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid company ID.",
+      });
+    }
+
+    const projects = await Project.find({ companyId })
       .populate("companyId", "companyName")
       .populate({
         path: "employeeAccess",
@@ -248,7 +255,10 @@ export const getAllProjects = async (req, res) => {
           { path: "departmentId", select: "departmentName" },
         ],
       })
-      .populate("modules.employees.employeeId", "name empId email roleId departmentId")
+      .populate(
+        "modules.employees.employeeId",
+        "name empId email roleId departmentId"
+      )
       .populate("createdBy", "name email")
       .sort({ createdAt: -1 });
 

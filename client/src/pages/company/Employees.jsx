@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -1060,7 +1059,7 @@ const closeModal = () => {
                 <div>
                   <label className={labelClass}>Employee ID *</label>
                   <input
-                    disabled
+                    // disabled
                     required
                     name="empId"
                     value={form.empId}

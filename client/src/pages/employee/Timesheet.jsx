@@ -324,6 +324,28 @@ const backedUpDraftsRef = useRef(new Set());
       : []
   );
   const [timesheets, setTimesheets] = useState([]);
+const [notifications, setNotifications] = useState([]);
+const [notificationLoading, setNotificationLoading] = useState(false);
+const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+// Hidden notifications: X অথবা 30-second auto-hide
+const [hiddenNotificationIds, setHiddenNotificationIds] = useState(
+  () => new Set()
+);
+
+// Each notification gets its own independent timer
+const notificationTimersRef = useRef(new Map());
+// Currently visible notification
+const [activeNotificationId, setActiveNotificationId] = useState(null);
+
+// Notifications dismissed using X (not acknowledged)
+const [dismissedNotificationIds, setDismissedNotificationIds] = useState(
+  () => new Set()
+);
+
+// Keep notification IDs stable across polling updates
+const notificationIdsKey = notifications
+  .map((notification) => String(notification._id))
+  .join("|");
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -394,10 +416,224 @@ const loadData = useCallback(async () => {
     setLoading(false);
   }
 }, []);
+const refreshTimesheets = useCallback(async () => {
+  try {
+    const response = await api.get("/timesheets");
+    setTimesheets(response.data?.timesheets || []);
+  } catch (error) {
+    toast.error(
+      error.response?.data?.message ||
+        "Failed to refresh timesheets."
+    );
+  }
+}, []);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+/* =========================================
+   TASK DUE DATE NOTIFICATIONS
+   Fetch immediately and poll every 30 seconds
+========================================= */
+
+
+/* =========================================
+   TASK DUE DATE NOTIFICATIONS
+   Fetch immediately and poll every 30 seconds
+========================================= */
+
+const loadNotifications = useCallback(async () => {
+  try {
+    setNotificationLoading(true);
+
+    const response = await api.get("/notifications");
+
+    const fetchedNotifications =
+      response.data?.notifications || [];
+
+    setNotifications(fetchedNotifications);
+
+    setUnreadNotificationCount(
+      response.data?.unreadCount || 0
+    );
+  } catch (error) {
+    console.error(
+      "Notification fetch error:",
+      error.response?.data || error.message
+    );
+  } finally {
+    setNotificationLoading(false);
+  }
+}, []);
+
+useEffect(() => {
+  loadNotifications();
+
+  const interval = setInterval(() => {
+    loadNotifications();
+  }, 3000);
+
+  return () => clearInterval(interval);
+}, [loadNotifications]);
+
+/* =========================================
+   INDIVIDUAL 30-SECOND AUTO-HIDE
+   Every notification has its own timer
+========================================= */
+
+useEffect(() => {
+  const currentIds = new Set(
+    notifications.map((notification) =>
+      String(notification._id)
+    )
+  );
+
+  // Clear timers for notifications no longer in API response
+  notificationTimersRef.current.forEach((timer, id) => {
+    if (!currentIds.has(id)) {
+      clearTimeout(timer);
+      notificationTimersRef.current.delete(id);
+    }
+  });
+
+  // Start a timer only for newly received notifications
+  notifications.forEach((notification) => {
+    const id = String(notification._id);
+
+    if (
+      hiddenNotificationIds.has(id) ||
+      notificationTimersRef.current.has(id)
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      notificationTimersRef.current.delete(id);
+
+      setHiddenNotificationIds((prev) => {
+        const updated = new Set(prev);
+        updated.add(id);
+        return updated;
+      });
+    }, 10000);
+
+    notificationTimersRef.current.set(id, timer);
+  });
+}, [notifications, hiddenNotificationIds]);
+
+// Clear all timers when the component unmounts
+useEffect(() => {
+  return () => {
+    notificationTimersRef.current.forEach((timer) => {
+      clearTimeout(timer);
+    });
+
+    notificationTimersRef.current.clear();
+  };
+}, []);
+
+/* =========================================
+   DISMISS NOTIFICATION (X)
+   Does NOT acknowledge
+========================================= */
+
+const handleDismissNotification = (notificationId) => {
+  const id = String(notificationId);
+
+  const timer = notificationTimersRef.current.get(id);
+
+  if (timer) {
+    clearTimeout(timer);
+    notificationTimersRef.current.delete(id);
+  }
+
+  setHiddenNotificationIds((prev) => {
+    const updated = new Set(prev);
+    updated.add(id);
+    return updated;
+  });
+};
+
+/* =========================================
+   ACKNOWLEDGE NOTIFICATION
+========================================= */
+/* =========================================
+   ACKNOWLEDGE NOTIFICATION
+========================================= */
+const handleAcknowledgeNotification = async (notificationId) => {
+  try {
+    const id = String(notificationId);
+
+    const notification = notifications.find(
+      (item) => String(item._id) === id
+    );
+
+    await api.patch(
+      `/notifications/${notificationId}/acknowledge`
+    );
+
+    // Get actual Task Allocation ID
+    const taskId =
+      notification?.taskAllocationId?._id ||
+      notification?.taskAllocationId;
+
+    if (taskId) {
+      const storageKey = "tm_real_reminders_v1";
+
+      let reminderData = {};
+
+      try {
+        reminderData =
+          JSON.parse(localStorage.getItem(storageKey)) || {};
+      } catch {
+        reminderData = {};
+      }
+
+      // Update the corresponding task reminder
+      reminderData[String(taskId)] = {
+        ...reminderData[String(taskId)],
+        acknowledged: true,
+        snoozeUntil: 0,
+      };
+
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify(reminderData)
+      );
+
+      // Notify TaskManager immediately
+      window.dispatchEvent(
+        new CustomEvent("task-reminder-state-updated")
+      );
+    }
+
+    const timer = notificationTimersRef.current.get(id);
+
+    if (timer) {
+      clearTimeout(timer);
+      notificationTimersRef.current.delete(id);
+    }
+
+    setNotifications((prev) =>
+      prev.filter(
+        (item) => String(item._id) !== id
+      )
+    );
+
+    setUnreadNotificationCount((prev) =>
+      Math.max(0, prev - 1)
+    );
+
+    toast.success("Notification acknowledged.");
+
+  } catch (error) {
+    toast.error(
+      error.response?.data?.message ||
+        "Failed to acknowledge notification."
+    );
+  }
+};
+
   // =============================================
 // REMOVE INLINE ROWS WITHOUT START TIME
 // ON PAGE REFRESH
@@ -715,13 +951,35 @@ const inProgressTasks = useSelector((state) =>
 );
 
 const hasAnotherRunningTask = (currentId) => {
-  return inProgressTasks.some((task) => {
-    const taskId =
-      task.clientTimesheetId ||
-      task._id ||
-      task.id;
+  const currentKey = currentId ? String(currentId) : "";
 
-    return taskId !== currentId;
+  const allTasks = [
+    ...(timesheets || []),
+    ...(timesheetDrafts || []),
+    ...(inlineRows || []),
+    ...(inProgressTasks || []),
+  ];
+
+  return allTasks.some((task) => {
+    if (
+      !task ||
+      !["In Progress", "On Break"].includes(task.taskStatus)
+    ) {
+      return false;
+    }
+
+    const taskIds = [
+      task.clientTimesheetId,
+      task._id,
+      task.id,
+    ]
+      .filter(Boolean)
+      .map(String);
+
+    // Current task-টি বাদ দিয়ে অন্য active task খুঁজবে
+    const isCurrentTask = currentKey && taskIds.includes(currentKey);
+
+    return !isCurrentTask;
   });
 };
 
@@ -901,12 +1159,12 @@ const handleInlineTaskAction = (row, action) => {
       return;
     }
 
-    if (hasAnotherRunningTask(targetRow.id)) {
-      toast.error(
-        "Another task is already in progress. Complete it before starting a new task."
-      );
-      return;
-    }
+if (hasAnotherRunningTask(targetRow.id)) {
+  toast.error(
+    "Another task is already running or on break. Complete it before starting a new task."
+  );
+  return;
+}
 
     updates.startTime = now;
     updates.taskStatus = "In Progress";
@@ -1064,27 +1322,26 @@ const handleTaskAction = async (item, action) => {
     // =========================================
     if (isDraft) {
       const now = new Date().toISOString();
-
       const updates = {};
 
-if (action === "start") {
-  if (item.taskStatus !== "Not Started") {
-    throw new Error("This task cannot be started.");
-  }
+      if (action === "start") {
+        if (item.taskStatus !== "Not Started") {
+          throw new Error("This task cannot be started.");
+        }
 
-  if (item.startTime) {
-    throw new Error("Task has already started.");
-  }
+        if (item.startTime) {
+          throw new Error("Task has already started.");
+        }
 
-  if (hasAnotherRunningTask(item.clientTimesheetId)) {
-    throw new Error(
-      "Another task is already in progress. Complete it before starting a new task."
-    );
-  }
+        if (hasAnotherRunningTask(item.clientTimesheetId)) {
+          throw new Error(
+            "Another task is already in progress. Complete it before starting a new task."
+          );
+        }
 
-  updates.startTime = now;
-  updates.taskStatus = "In Progress";
-}
+        updates.startTime = now;
+        updates.taskStatus = "In Progress";
+      }
 
       if (action === "break") {
         if (item.taskStatus !== "In Progress") {
@@ -1137,12 +1394,12 @@ if (action === "start") {
           throw new Error("Task cannot be ended.");
         }
 
-        const start = new Date(item.startTime);
-        const end = new Date(now);
-
         if (item.breakTime?.startTime && !item.breakTime?.endTime) {
           throw new Error("Please resume your task before ending it.");
         }
+
+        const start = new Date(item.startTime);
+        const end = new Date(now);
 
         const totalCompletionTime = Math.max(
           0,
@@ -1190,7 +1447,8 @@ if (action === "start") {
     }
 
     // =========================================
-    // SAVED MONGODB TIMESHEET: OLD API LOGIC
+    // SAVED MONGODB TIMESHEET
+    // NO FULL PAGE RELOAD / NO LOADING SCREEN
     // =========================================
     const endpoints = {
       start: `/timesheets/${item._id}/start`,
@@ -1203,11 +1461,28 @@ if (action === "start") {
       throw new Error("Invalid timesheet ID or action.");
     }
 
+    if (
+  action === "start" &&
+  hasAnotherRunningTask(item._id)
+) {
+  throw new Error(
+    "Another task is already running or on break. Complete it before starting a new task."
+  );
+}
+
+    // Existing backend action remains unchanged
     await api.patch(endpoints[action]);
 
-    await loadData();
+    // Fetch updated records in background
+    const response = await api.get("/timesheets");
+    const updatedTimesheets = response.data?.timesheets || [];
+
+    // Update only timesheets state.
+    // Do not call loadData(), so loading screen won't appear.
+    setTimesheets(updatedTimesheets);
 
     toast.success("Timesheet updated successfully.");
+
   } catch (error) {
     console.error("Timesheet action error:", error);
 
@@ -1319,7 +1594,7 @@ const saveEdit = async (item) => {
     );
 
     setEditing(null);
-    await loadData();
+    await refreshTimesheets();
   } catch (err) {
     toast.error(
       err.response?.data?.message ||
@@ -2436,6 +2711,88 @@ const mainExportRecords = useMemo(() => {
             </table>
           </div>
         </section>
+
+{/* ================= STACKED TASK NOTIFICATIONS ================= */}
+
+<AnimatePresence>
+  {notifications
+    .filter(
+      (notification) =>
+        !hiddenNotificationIds.has(
+          String(notification._id)
+        )
+    )
+    .map((notification) => (
+      <motion.div
+        key={notification._id}
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -8 }}
+        transition={{ duration: 0.2 }}
+        className="relative mb-3 flex items-stretch gap-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm dark:border-amber-700 dark:bg-amber-950/30"
+      >
+        {/* NOTIFICATION CONTENT */}
+        <div className="flex min-w-0 flex-1 items-start gap-3 pr-2">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300">
+            <Clock3 size={21} />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <h3 className="pr-6 font-bold text-amber-950 dark:text-amber-200">
+              {notification.title}
+            </h3>
+
+            <p className="mt-1 text-sm leading-relaxed text-amber-900 dark:text-amber-100">
+              {notification.message}
+            </p>
+
+            {notification.taskAllocationId && (
+              <p className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                Task:{" "}
+                {notification.taskAllocationId.task ||
+                  notification.taskAllocationId.description ||
+                  "Assigned Task"}
+              </p>
+            )}
+
+            <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+              Due: {formatDateTime(notification.dueDate)}
+            </p>
+          </div>
+        </div>
+
+        {/* CROSS BUTTON - TOP RIGHT */}
+        <button
+          type="button"
+          onClick={() =>
+            handleDismissNotification(notification._id)
+          }
+          className="absolute right-3 top-2 inline-flex h-7 w-7 items-center justify-center rounded-lg text-amber-800 transition hover:bg-amber-200 dark:text-amber-200 dark:hover:bg-amber-900"
+          title="Dismiss notification"
+          aria-label="Dismiss notification"
+        >
+          <X size={18} />
+        </button>
+
+        {/* ACKNOWLEDGE BUTTON - RIGHT SIDE, BOTTOM ALIGNED */}
+        <div className="flex shrink-0 items-end justify-end">
+          <button
+            type="button"
+            onClick={() =>
+              handleAcknowledgeNotification(notification._id)
+            }
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
+            title="Acknowledge notification"
+            aria-label="Acknowledge notification"
+          >
+            <Check size={14} />
+            Acknowledge
+          </button>
+        </div>
+      </motion.div>
+    ))}
+</AnimatePresence>
+
 
 {/* ================= REJECTED RECORDS ================= */}
 

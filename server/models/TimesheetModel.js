@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 
 // =====================================================
@@ -132,7 +131,7 @@ const timesheetSchema = new mongoose.Schema(
       min: 0,
     },
 
-    idleTime: {
+    idleTime: {  
       type: Number,
       default: 0,
       min: 0,
@@ -326,6 +325,13 @@ const timesheetSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: "",
+    },
+
+    taskAllocationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "TaskAllocation",
+      default: null,
+      index: true,
     },
   },
   {

@@ -19,10 +19,6 @@ import timesheetReducer from "./slices/timesheetSlice";
 // Normalize storage export for Vite module compatibility
 const storage = storageImport?.default || storageImport;
 
-console.log("Redux Persist Storage:", storage);
-console.log("Storage getItem:", typeof storage?.getItem);
-console.log("Storage setItem:", typeof storage?.setItem);
-
 const rootReducer = combineReducers({
   timesheets: timesheetReducer,
 });

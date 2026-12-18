@@ -46,6 +46,7 @@ const router = express.Router();
 
 router.post("/", superAdminAuth, createProject);
 router.get("/", superAdminAuth, getAllProjects);
+router.get("/emp", employeeAuth, getAllProjects);
 
 router.put("/:projectId/root-roles", superAdminAuth, assignRootRoles);
 

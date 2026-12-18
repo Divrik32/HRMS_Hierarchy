@@ -22,6 +22,9 @@ import authRoutes from "./routes/authRoutes.js";
 import compOffRoutes from "./routes/compOffRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
 import compOffNewRoutes from "./routes/compOffRoutesNew.js";
+import taskTimesheetRoutes from "./routes/taskTimesheetRoutes.js";
+import notificationRoutes from "./routes/notificationRoutes.js";
+import { startTaskDueNotificationJob } from "./jobs/taskDueNotificationJob.js";
 import { startWeeklyTimesheetReminderCron } from "./services/weeklyTimesheetReminder.js";
 import { startLeaveAccrualJob } from "./jobs/leaveAccrualJob.js";
 import { createPersonalProjectsForAllCompanies } from "./scripts/createPersonalProjects.js";
@@ -75,8 +78,9 @@ app.use("/api/absent", absentRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/comp-off", compOffRoutes);
 app.use("/api/comp-off-new", compOffNewRoutes);
-
+app.use("/api/task-timesheets", taskTimesheetRoutes);
 app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/notifications", notificationRoutes);
 // Test route
 app.get("/", (req, res) => {
   res.json({
@@ -100,6 +104,7 @@ const startServer = async () => {
       startWeeklyTimesheetReminderCron();
       startCompletedTimesheetAutoSaveJob();
       startTimesheetEscalationCron();
+      startTaskDueNotificationJob();
     });
   } catch (error) {
     console.error("Server startup failed:", error);

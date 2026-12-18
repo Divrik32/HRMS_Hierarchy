@@ -31,6 +31,7 @@ import {
   getHRProfileChangeRequests,
   approveProfileChangeRequest,
   rejectProfileChangeRequest,
+  getMySubordinateEmployees,
 } from "../controllers/employeeController.js";
 
 import superAdminAuth from "../middleware/superAdminAuth.js";
@@ -346,6 +347,12 @@ router.get(
   getAllCompanyEmployees
 );
 
+router.get(
+  "/my-subordinates",
+  employeeAuth,
+  getMySubordinateEmployees
+);
+
 // =========================================
 // SUPER ADMIN EMPLOYEE OPERATIONS
 // =========================================
@@ -374,5 +381,6 @@ router.delete(
   superAdminAuth,
   deleteEmployee
 );
+
 
 export default router;

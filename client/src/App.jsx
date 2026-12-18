@@ -65,6 +65,7 @@ import HrHolidaysCreation from "./pages/employee/HrHolidaysCreation";
 import UpdateProfileRequestForHR from "./pages/employee/UpdateProfileRequestForHR";
 import HRAllEmployeesAttendance from "./pages/employee/HRAllEmployeesAttendance";
 import MyAttendance from "./pages/employee/MyAttendance";
+import TaskManager from "./pages/employee/TaskManager";
 
 const router = createBrowserRouter([
   // =====================================================
@@ -239,6 +240,10 @@ const router = createBrowserRouter([
       {
         path: "timesheet",
         element: <Timesheet />,
+      },
+      {
+        path: "task-allocation",
+        element: <TaskManager />,
       },
       {
         path: "all-employees-timesheet-reports",

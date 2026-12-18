@@ -95,6 +95,7 @@ const EmployeeSidebar = ({ open, employee, onLogout, setSidebarOpen }) => {
   // Employee role
   const roleName = employee?.roleId?.roleName?.trim() || "";
   const isHR = ["hr", "head recruiter"].includes(roleName.toLowerCase());
+  const isTaskAllocationAccess = ["team lead", "tl", "project manager", "pm"].includes(roleName.toLowerCase());
 
   // =========================================
   // MOBILE DRAWER: lock page scroll + Esc to close
@@ -363,6 +364,15 @@ useEffect(() => {
               label: "All Employees Timesheet Reports",
               path: `${basePath}/all-employees-timesheet-reports`,
               icon: FileSpreadsheet,
+            },
+          ]
+        : []),
+        ...(isTaskAllocationAccess
+        ? [
+            {
+              label: "Task Allocation Manager",
+              path: `${basePath}/task-allocation`,
+              icon: ClipboardList,
             },
           ]
         : []),

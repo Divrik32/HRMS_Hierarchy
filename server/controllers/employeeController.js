@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -2465,6 +2464,55 @@ export const rejectProfileChangeRequest = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to reject request",
+    });
+  }
+};
+
+export const getMySubordinateEmployees = async (req, res) => {
+  try {
+    const { companyId, roleId } = req.user;
+
+    const branchIds = [roleId.toString()];
+    let i = 0;
+
+    // Get all child roles recursively
+    while (i < branchIds.length) {
+      const children = await Role.find({
+        companyId,
+        parentRoleId: branchIds[i],
+      }).select("_id");
+
+      for (const child of children) {
+        const childId = child._id.toString();
+
+        if (!branchIds.includes(childId)) {
+          branchIds.push(childId);
+        }
+      }
+
+      i++;
+    }
+
+    // Exclude logged-in employee's own role
+    const subordinateRoleIds = branchIds.slice(1);
+
+    const employees = await Employee.find({
+      companyId,
+      roleId: { $in: subordinateRoleIds },
+      status: "active",
+    }).select("_id empId name email roleId");
+
+    return res.status(200).json({
+      success: true,
+      employees,
+    });
+  } catch (error) {
+    console.error("Get Subordinate Employees Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch subordinate employees.",
+      error: error.message,
     });
   }
 };

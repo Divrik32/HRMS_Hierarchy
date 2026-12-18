@@ -5,10 +5,67 @@ import Employee from "../models/Employee.js";
 import Role from "../models/Role.js";
 import Holiday from "../models/Holiday.js";
 import CompletedTimesheetDraft from "../models/CompletedTimesheetDraft.js";
-
+import TaskAllocation from "../models/TaskAllocationModel.js";
 // =====================================================
 // COMMON HELPERS
 // =====================================================
+
+const taskActionError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+
+const runTaskTransaction = async (callback) => {
+  const session = await mongoose.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => {
+      result = await callback(session);
+    });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+};
+
+const updateTaskAllocationStatus = async (timesheet, status, session) => {
+  if (!timesheet.taskAllocationId) return;
+  const allocation = await TaskAllocation.findOne({ _id: timesheet.taskAllocationId, companyId: timesheet.companyId, employeeId: timesheet.employeeId }).session(session);
+  if (!allocation) throw taskActionError(404, "Linked task allocation was not found.");
+  allocation.taskStatus = status;
+  await allocation.save({ session });
+};
+const syncTaskAllocationFields = async (timesheet) => {
+  if (!timesheet.taskAllocationId) return;
+
+  const allocation = await TaskAllocation.findOne({
+    _id: timesheet.taskAllocationId,
+    companyId: timesheet.companyId,
+    employeeId: timesheet.employeeId,
+  });
+
+  // Linked allocation না থাকলে Timesheet update আটকাবে না
+  if (!allocation) return;
+
+  const fieldsToSync = [
+    "taskType",
+    "projectId",
+    "task",
+    "description",
+    "estimatedTime",
+  ];
+
+  let changed = false;
+
+  for (const field of fieldsToSync) {
+    if (timesheet[field] !== undefined) {
+      allocation[field] = timesheet[field];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    await allocation.save();
+  }
+};
+
 // =====================================================
 // DATE FILTER HELPER — DAY / WEEK / MONTH / CUSTOM
 // =====================================================
@@ -533,353 +590,124 @@ export const getTimesheetsByCompany = async (req, res) => {
   }
 };
 
+
 // =====================================================
 // START TASK
-// Backend records the timestamp.
 // =====================================================
-
 export const startTask = async (req, res) => {
   try {
-    if (!isEmployee(req)) {
-      return res.status(403).json({
-        success: false,
-        message: "Only employees can start tasks.",
-      });
-    }
-
+    if (!isEmployee(req)) return res.status(403).json({ success: false, message: "Only employees can start tasks." });
     const companyId = req.user?.companyId;
     const employeeId = getEmployeeId(req);
     const { id } = req.params;
-
-    if (
-      !isValidObjectId(companyId) ||
-      !isValidObjectId(employeeId) ||
-      !isValidObjectId(id)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid employee, company or timesheet ID.",
-      });
-    }
-
-    const timesheet = await Timesheet.findOne({
-      _id: id,
-      companyId,
-      employeeId,
+    if (!isValidObjectId(companyId) || !isValidObjectId(employeeId) || !isValidObjectId(id)) return res.status(400).json({ success: false, message: "Invalid employee, company or timesheet ID." });
+    const timesheet = await runTaskTransaction(async (session) => {
+      const doc = await Timesheet.findOne({ _id: id, companyId, employeeId }).session(session);
+      if (!doc) throw taskActionError(404, "Your timesheet was not found.");
+      if (doc.approvalStatus !== "Pending") throw taskActionError(403, "Only pending timesheets can be started.");
+      if (doc.taskStatus !== "Not Started" || doc.startTime || doc.endTime) throw taskActionError(400, "This task has already been started or completed.");
+      doc.startTime = new Date();
+      doc.taskStatus = "In Progress";
+      await doc.save({ session });
+      await updateTaskAllocationStatus(doc, "In Progress", session);
+      return doc;
     });
-
-    if (!timesheet) {
-      return res.status(404).json({
-        success: false,
-        message: "Your timesheet was not found.",
-      });
-    }
-
-    if (timesheet.approvalStatus !== "Pending") {
-      return res.status(403).json({
-        success: false,
-        message: "Only pending timesheets can be started.",
-      });
-    }
-
-    if (
-      timesheet.taskStatus !== "Not Started" ||
-      timesheet.startTime ||
-      timesheet.endTime
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "This task has already been started or completed.",
-      });
-    }
-
-    timesheet.startTime = new Date();
-    timesheet.taskStatus = "In Progress";
-
-    await timesheet.save();
-
-    return res.status(200).json({
-      success: true,
-      message: "Task started successfully.",
-      timesheet,
-    });
+    return res.status(200).json({ success: true, message: "Task started successfully.", timesheet });
   } catch (error) {
     console.error("Start Task Error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to start task.",
-      error: error.message,
-    });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.statusCode ? error.message : "Failed to start task.", ...(error.statusCode ? {} : { error: error.message }) });
   }
 };
 
 // =====================================================
 // END TASK
-// totalCompletionTime = endTime - startTime
 // =====================================================
-
 export const endTask = async (req, res) => {
   try {
-    if (!isEmployee(req)) {
-      return res.status(403).json({
-        success: false,
-        message: "Only employees can end tasks.",
-      });
-    }
-
+    if (!isEmployee(req)) return res.status(403).json({ success: false, message: "Only employees can end tasks." });
     const companyId = req.user?.companyId;
     const employeeId = getEmployeeId(req);
     const { id } = req.params;
-
-    if (
-      !isValidObjectId(companyId) ||
-      !isValidObjectId(employeeId) ||
-      !isValidObjectId(id)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid employee, company or timesheet ID.",
-      });
-    }
-
-    const timesheet = await Timesheet.findOne({
-      _id: id,
-      companyId,
-      employeeId,
+    if (!isValidObjectId(companyId) || !isValidObjectId(employeeId) || !isValidObjectId(id)) return res.status(400).json({ success: false, message: "Invalid employee, company or timesheet ID." });
+    const timesheet = await runTaskTransaction(async (session) => {
+      const doc = await Timesheet.findOne({ _id: id, companyId, employeeId }).session(session);
+      if (!doc) throw taskActionError(404, "Your timesheet was not found.");
+      if (doc.taskStatus !== "In Progress" || !doc.startTime || doc.endTime) throw taskActionError(400, "Task must be in progress before it can be ended.");
+      if (doc.breakTime && !doc.breakTime.endTime) throw taskActionError(400, "Resume your break before ending the task.");
+      doc.endTime = new Date();
+      try {
+        calculateTaskTime(doc);
+      } catch (error) {
+        throw taskActionError(400, error.message);
+      }
+      doc.taskStatus = "Completed";
+      await doc.save({ session });
+      await updateTaskAllocationStatus(doc, "Done", session);
+      return doc;
     });
-
-    if (!timesheet) {
-      return res.status(404).json({
-        success: false,
-        message: "Your timesheet was not found.",
-      });
-    }
-
-    if (
-      timesheet.taskStatus !== "In Progress" ||
-      !timesheet.startTime ||
-      timesheet.endTime
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Task must be in progress before it can be ended.",
-      });
-    }
-
-    if (
-      timesheet.breakTime &&
-      !timesheet.breakTime.endTime
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Resume your break before ending the task.",
-      });
-    }
-
-    timesheet.endTime = new Date();
-
-    try {
-      calculateTaskTime(timesheet);
-    } catch (error) {
-      return res.status(400).json({
-        success: false,
-        message: error.message,
-      });
-    }
-
-    timesheet.taskStatus = "Completed";
-
-    await timesheet.save();
-
-    return res.status(200).json({
-      success: true,
-      message: "Task completed successfully.",
-      timesheet,
-    });
+    return res.status(200).json({ success: true, message: "Task completed successfully.", timesheet });
   } catch (error) {
     console.error("End Task Error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to end task.",
-      error: error.message,
-    });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.statusCode ? error.message : "Failed to end task.", ...(error.statusCode ? {} : { error: error.message }) });
   }
 };
 
 // =====================================================
 // START BREAK — ONLY ONE BREAK PER TASK
 // =====================================================
-
 export const startBreak = async (req, res) => {
   try {
-    if (!isEmployee(req)) {
-      return res.status(403).json({
-        success: false,
-        message: "Only employees can start a break.",
-      });
-    }
-
+    if (!isEmployee(req)) return res.status(403).json({ success: false, message: "Only employees can start a break." });
     const companyId = req.user?.companyId;
     const employeeId = getEmployeeId(req);
     const { id } = req.params;
-
-    if (
-      !isValidObjectId(companyId) ||
-      !isValidObjectId(employeeId) ||
-      !isValidObjectId(id)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid employee, company or timesheet ID.",
-      });
-    }
-
-    const timesheet = await Timesheet.findOne({
-      _id: id,
-      companyId,
-      employeeId,
+    if (!isValidObjectId(companyId) || !isValidObjectId(employeeId) || !isValidObjectId(id)) return res.status(400).json({ success: false, message: "Invalid employee, company or timesheet ID." });
+    const timesheet = await runTaskTransaction(async (session) => {
+      const doc = await Timesheet.findOne({ _id: id, companyId, employeeId }).session(session);
+      if (!doc) throw taskActionError(404, "Your timesheet was not found.");
+      if (doc.taskStatus !== "In Progress" || !doc.startTime || doc.endTime) throw taskActionError(400, "A break can only be started while a task is in progress.");
+      if (doc.breakTime) throw taskActionError(400, "Only one break is allowed for each task.");
+      doc.breakTime = { startTime: new Date(), endTime: null, duration: null };
+      doc.taskStatus = "On Break";
+      await doc.save({ session });
+      await updateTaskAllocationStatus(doc, "In Progress", session);
+      return doc;
     });
-
-    if (!timesheet) {
-      return res.status(404).json({
-        success: false,
-        message: "Your timesheet was not found.",
-      });
-    }
-
-    if (
-      timesheet.taskStatus !== "In Progress" ||
-      !timesheet.startTime ||
-      timesheet.endTime
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "A break can only be started while a task is in progress.",
-      });
-    }
-
-    if (timesheet.breakTime) {
-      return res.status(400).json({
-        success: false,
-        message: "Only one break is allowed for each task.",
-      });
-    }
-
-    timesheet.breakTime = {
-      startTime: new Date(),
-      endTime: null,
-      duration: null,
-    };
-
-    timesheet.taskStatus = "On Break";
-
-    await timesheet.save();
-
-    return res.status(200).json({
-      success: true,
-      message: "Break started successfully.",
-      timesheet,
-    });
+    return res.status(200).json({ success: true, message: "Break started successfully.", timesheet });
   } catch (error) {
     console.error("Start Break Error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to start break.",
-      error: error.message,
-    });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.statusCode ? error.message : "Failed to start break.", ...(error.statusCode ? {} : { error: error.message }) });
   }
 };
 
 // =====================================================
 // RESUME TASK AFTER BREAK
 // =====================================================
-
 export const resumeTask = async (req, res) => {
   try {
-    if (!isEmployee(req)) {
-      return res.status(403).json({
-        success: false,
-        message: "Only employees can resume a task.",
-      });
-    }
-
+    if (!isEmployee(req)) return res.status(403).json({ success: false, message: "Only employees can resume a task." });
     const companyId = req.user?.companyId;
     const employeeId = getEmployeeId(req);
     const { id } = req.params;
-
-    if (
-      !isValidObjectId(companyId) ||
-      !isValidObjectId(employeeId) ||
-      !isValidObjectId(id)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid employee, company or timesheet ID.",
-      });
-    }
-
-    const timesheet = await Timesheet.findOne({
-      _id: id,
-      companyId,
-      employeeId,
+    if (!isValidObjectId(companyId) || !isValidObjectId(employeeId) || !isValidObjectId(id)) return res.status(400).json({ success: false, message: "Invalid employee, company or timesheet ID." });
+    const timesheet = await runTaskTransaction(async (session) => {
+      const doc = await Timesheet.findOne({ _id: id, companyId, employeeId }).session(session);
+      if (!doc) throw taskActionError(404, "Your timesheet was not found.");
+      if (doc.taskStatus !== "On Break" || !doc.breakTime || doc.breakTime.endTime) throw taskActionError(400, "There is no active break to resume.");
+      const breakEndTime = new Date();
+      const breakDurationMs = breakEndTime.getTime() - new Date(doc.breakTime.startTime).getTime();
+      if (breakDurationMs < 0) throw taskActionError(400, "Invalid break time.");
+      doc.breakTime.endTime = breakEndTime;
+      doc.breakTime.duration = Math.round(breakDurationMs / 60000);
+      doc.taskStatus = "In Progress";
+      await doc.save({ session });
+      await updateTaskAllocationStatus(doc, "In Progress", session);
+      return doc;
     });
-
-    if (!timesheet) {
-      return res.status(404).json({
-        success: false,
-        message: "Your timesheet was not found.",
-      });
-    }
-
-    if (
-      timesheet.taskStatus !== "On Break" ||
-      !timesheet.breakTime ||
-      timesheet.breakTime.endTime
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "There is no active break to resume.",
-      });
-    }
-
-    const breakEndTime = new Date();
-
-    const breakDurationMs =
-      breakEndTime.getTime() -
-      new Date(timesheet.breakTime.startTime).getTime();
-
-    if (breakDurationMs < 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid break time.",
-      });
-    }
-
-    timesheet.breakTime.endTime = breakEndTime;
-    timesheet.breakTime.duration = Math.round(
-      breakDurationMs / 60000
-    );
-
-    timesheet.taskStatus = "In Progress";
-
-    await timesheet.save();
-
-    return res.status(200).json({
-      success: true,
-      message: "Task resumed successfully.",
-      timesheet,
-    });
+    return res.status(200).json({ success: true, message: "Task resumed successfully.", timesheet });
   } catch (error) {
     console.error("Resume Task Error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to resume task.",
-      error: error.message,
-    });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.statusCode ? error.message : "Failed to resume task.", ...(error.statusCode ? {} : { error: error.message }) });
   }
 };
 
@@ -1859,6 +1687,7 @@ export const editTimesheet = async (req, res) => {
     }
 
     await timesheet.save();
+    await syncTaskAllocationFields(timesheet);
 
     return res.status(200).json({
       success: true,
@@ -2463,6 +2292,7 @@ if (parsedEndTime <= parsedStartTime) {
     // =========================================
 
     await timesheet.save();
+    await syncTaskAllocationFields(timesheet);
 
     return res.status(200).json({
       success: true,
