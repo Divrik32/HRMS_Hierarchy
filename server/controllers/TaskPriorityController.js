@@ -1,5 +1,9 @@
 import mongoose from "mongoose";
 import TaskPriority from "../models/TaskPriorityModel.js";
+import TaskAllocation from "../models/TaskAllocationModel.js";
+import Timesheet from "../models/TimesheetModel.js";
+
+const HOUR_MS = 60 * 60 * 1000;
 
 const PRIORITIES = ["Critical", "High", "Medium", "Low"];
 
@@ -134,5 +138,164 @@ export const updateTaskPriority = async (req, res) => {
       success: false,
       message: "Failed to update task priority settings.",
     });
+  }
+};
+
+export const runTaskAutoEscalation = async () => {
+  let session;
+
+  try {
+    const now = new Date();
+
+    const pendingTasks = await TaskAllocation.find({
+      taskStatus: "To Do",
+      slaOverride: { $ne: null, $exists: true },
+    }).lean();
+
+    if (!pendingTasks.length) {
+      return { success: true, escalatedCount: 0 };
+    }
+
+    const companyIds = [
+      ...new Set(pendingTasks.map((task) => task.companyId.toString())),
+    ];
+
+    const prioritySettings = await TaskPriority.find({
+      companyId: { $in: companyIds },
+    }).lean();
+
+    const settingsMap = new Map(
+      prioritySettings.map((item) => [
+        item.companyId.toString(),
+        item,
+      ])
+    );
+
+    let escalatedCount = 0;
+    const errors = [];
+
+    for (const task of pendingTasks) {
+      try {
+        const settings = settingsMap.get(task.companyId.toString());
+        const priorityConfig = settings?.[task.priority];
+
+        if (!priorityConfig?.employeeId) continue;
+
+        const slaHours = Number(task.slaOverride);
+        const escalationHours = Number(priorityConfig.Time);
+
+        if (
+          !Number.isFinite(slaHours) ||
+          slaHours < 1 ||
+          !Number.isFinite(escalationHours) ||
+          escalationHours < 0
+        ) {
+          continue;
+        }
+
+        const escalationAt = new Date(
+          new Date(task.createdAt).getTime() +
+            (slaHours + escalationHours) * HOUR_MS
+        );
+
+        if (now < escalationAt) continue;
+
+        const targetEmployeeId = priorityConfig.employeeId;
+
+        if (
+          task.employeeId.toString() === targetEmployeeId.toString()
+        ) {
+          continue;
+        }
+
+        session = await mongoose.startSession();
+
+        let wasEscalated = false;
+
+        await session.withTransaction(async () => {
+          const updatedTask = await TaskAllocation.findOneAndUpdate(
+            {
+              _id: task._id,
+              companyId: task.companyId,
+              employeeId: task.employeeId,
+              taskStatus: "To Do",
+              slaOverride: task.slaOverride,
+            },
+            {
+              $set: {
+                employeeId: targetEmployeeId,
+              },
+            },
+            {
+              new: true,
+              runValidators: true,
+              session,
+            }
+          );
+
+          if (!updatedTask) return;
+
+          await Timesheet.updateMany(
+            {
+              taskAllocationId: task._id,
+              companyId: task.companyId,
+            },
+            {
+              $set: {
+                employeeId: targetEmployeeId,
+                taskStatus: "Not Started",
+                startTime: null,
+                endTime: null,
+                totalCompletionTime: null,
+                estimatedError: null,
+                idleTime: 0,
+                breakTime: null,
+                efficiency: null,
+              },
+            },
+            {
+              session,
+              runValidators: true,
+            }
+          );
+
+          wasEscalated = true;
+        });
+
+        if (wasEscalated) {
+          escalatedCount++;
+
+          console.log(
+            `Task ${task._id} escalated | SLA: ${slaHours}h | Escalation: ${escalationHours}h`
+          );
+        }
+      } catch (taskError) {
+        console.error(`Task escalation failed: ${task._id}`, taskError);
+
+        errors.push({
+          taskId: task._id,
+          message: taskError.message,
+        });
+      } finally {
+        if (session) {
+          await session.endSession();
+          session = null;
+        }
+      }
+    }
+
+    return {
+      success: true,
+      escalatedCount,
+      errors,
+    };
+  } catch (error) {
+    console.error("Task Auto-Escalation Error:", error);
+
+    return {
+      success: false,
+      escalatedCount: 0,
+      message: error.message,
+    };
   }
 };

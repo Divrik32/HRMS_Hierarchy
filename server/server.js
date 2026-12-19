@@ -33,6 +33,7 @@ import { seedLastWeekTimesheets } from "./scripts/seedLastWeekTimesheets.js";
 import { startCompletedTimesheetAutoSaveJob } from "./jobs/completedTimesheetAutoSaveJob.js";
 import { startTimesheetEscalationCron } from "./jobs/timesheetEscalationCron.js";
 import { startCompOffAutomation } from "./controllers/compOffControllerNew.js";
+import { startTaskAutoEscalationJob } from "./jobs/taskAutoEscalationJob.js";
 dotenv.config();
 
 dns.setServers(["1.1.1.1", "8.8.8.8"]);
@@ -107,6 +108,7 @@ const startServer = async () => {
       startCompletedTimesheetAutoSaveJob();
       startTimesheetEscalationCron();
       startTaskDueNotificationJob();
+      startTaskAutoEscalationJob();
     });
   } catch (error) {
     console.error("Server startup failed:", error);

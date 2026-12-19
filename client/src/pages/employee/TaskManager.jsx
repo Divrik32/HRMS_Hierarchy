@@ -363,6 +363,10 @@ export default function TaskManager() {
   const [logId, setLogId] = useState(null);
   const [, setTick] = useState(0);
   const [employees, setEmployees] = useState([]);
+  const [taskPriority, setTaskPriority] = useState(null);
+  const [priorityLoading, setPriorityLoading] = useState(false);
+  const [prioritySaving, setPrioritySaving] = useState(false);
+  const [priorityError, setPriorityError] = useState("");
   const [employeesLoading, setEmployeesLoading] = useState(false);
   const [projects, setProjects] = useState([]);
   const [projectsLoading, setProjectsLoading] = useState(false);
@@ -440,6 +444,36 @@ export default function TaskManager() {
     };
     fetchData();
   }, []);
+  useEffect(() => {
+  const fetchTaskPriority = async () => {
+    try {
+      setPriorityLoading(true);
+      setPriorityError("");
+
+      const res = await api.get("/task-priority");
+
+      if (!res.data?.success) {
+        throw new Error(
+          res.data?.message || "Failed to fetch escalation rules."
+        );
+      }
+
+      setTaskPriority(res.data.taskPriority);
+    } catch (error) {
+      console.error("Failed to fetch task priority:", error);
+
+      setPriorityError(
+        error.response?.data?.message ||
+          error.message ||
+          "Failed to load escalation rules."
+      );
+    } finally {
+      setPriorityLoading(false);
+    }
+  };
+
+  fetchTaskPriority();
+}, []);
   // Fetch all notifications belonging to the logged-in employee's company
   useEffect(() => {
     const fetchCompanyNotifications = async () => {
@@ -475,7 +509,46 @@ export default function TaskManager() {
   const addLog = (t, m) => t.log.unshift({ t: now(), m });
   const find = (n, id) => n.tasks.find((x) => x.id === id);
   const empName = (id) => employees.find((e) => e._id === id)?.name || "";
+  const updatePriorityRule = async (priority, field, value) => {
+  try {
+    setPrioritySaving(true);
+    setPriorityError("");
 
+    const res = await api.put("/task-priority", {
+      [priority]: {
+        [field]: field === "Time" ? Number(value) : value,
+      },
+    });
+
+    if (!res.data?.success) {
+      throw new Error(
+        res.data?.message || "Failed to update escalation rule."
+      );
+    }
+
+    setTaskPriority(res.data.taskPriority);
+  } catch (error) {
+    console.error("Update escalation rule error:", error);
+
+    setPriorityError(
+      error.response?.data?.message ||
+        error.message ||
+        "Failed to update escalation rule."
+    );
+
+    // Fetch latest saved settings if update fails
+    try {
+      const res = await api.get("/task-priority");
+      if (res.data?.success) {
+        setTaskPriority(res.data.taskPriority);
+      }
+    } catch (fetchError) {
+      console.error("Failed to reload escalation rules:", fetchError);
+    }
+  } finally {
+    setPrioritySaving(false);
+  }
+};
   /* Tasks-tab inline actions.
      NOTE: the backend has no update/delete endpoint yet, so these change the
      list on screen only (they reset on refresh). */
@@ -804,12 +877,16 @@ export default function TaskManager() {
             />
           )}
           {tab === "esc" && (
-  <Escalations
-    S={demo}
-    mutate={mutateDemo}
-    employees={employees}
-    employeesLoading={employeesLoading}
-  />
+<Escalations
+  S={S}
+  employees={employees}
+  employeesLoading={employeesLoading}
+  taskPriority={taskPriority}
+  priorityLoading={priorityLoading}
+  prioritySaving={prioritySaving}
+  priorityError={priorityError}
+  updatePriorityRule={updatePriorityRule}
+/>
 )}
         </main>
       </motion.div>
@@ -1401,68 +1478,176 @@ function Reminders({ notifications, loading, error }) {
 }
 
 /* ---------- Escalations (demo data) ---------- */
-function Escalations({ S, mutate, employees, employeesLoading }) {
+
+function Escalations({
+  S,
+  mutate,
+  employees,
+  employeesLoading,
+  taskPriority,
+  priorityLoading,
+  prioritySaving,
+  priorityError,
+  updatePriorityRule,
+}) {
   const L = S.tasks.filter((t) => info(t, S).escd);
+
+  const [timeDraft, setTimeDraft] = useState({});
+
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <Panel
         title="Escalation rules"
         subtitle="If a task stays open this many hours after its SLA deadline, it escalates to the person below."
       >
-        <div className="divide-y divide-slate-200">
-          {PR.map((p) => (
-            <div key={p} className="flex flex-wrap items-center gap-3 py-3">
-              <span className="w-24">
-                <Chip tone={priorityTone[p]}>{p}</Chip>
-              </span>
-              <span className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-                after
-                <input
-                  type="number"
-                  min="0"
-                  value={S.esc[p].after}
-                  className={`${inputCls} w-20`}
-                  onChange={(e) => mutate((n) => void (n.esc[p].after = +e.target.value))}
-                />
-                h →
-                <select
-  className={inputCls}
-  value={S.esc[p].to}
-  onChange={(e) =>
-    mutate((n) => void (n.esc[p].to = e.target.value))
-  }
-  disabled={employeesLoading || employees.length === 0}
->
-  {employeesLoading ? (
-    <option value="">Loading employees...</option>
-  ) : employees.length === 0 ? (
-    <option value="">No subordinate employees found</option>
-  ) : (
-    employees.map((emp) => (
-      <option key={emp._id} value={emp.name}>
-        {emp.name}
-      </option>
-    ))
-  )}
-</select>
-              </span>
+        {priorityLoading ? (
+          <div className="flex items-center gap-2 py-6 text-sm text-slate-600">
+            <Loader2 size={16} className="animate-spin" />
+            Loading escalation rules...
+          </div>
+        ) : !taskPriority ? (
+          <p className="py-4 text-sm text-rose-600">
+            Failed to load escalation rules.
+          </p>
+        ) : (
+          <>
+            {priorityError && (
+              <p className="mb-3 rounded-lg border border-rose-200 bg-rose-50 p-2 text-sm text-rose-700">
+                {priorityError}
+              </p>
+            )}
+
+            <div className="divide-y divide-slate-200">
+              {PR.map((p) => {
+                const config = taskPriority[p] || {};
+                const selectedEmployeeId =
+                  config.employeeId?._id || config.employeeId || "";
+
+                const selectedEmployee =
+                  employees.find(
+                    (emp) => emp._id === selectedEmployeeId
+                  );
+
+                const selectedEmployeeName =
+                  config.employeeId?.name || selectedEmployee?.name;
+
+                return (
+                  <div
+                    key={p}
+                    className="flex flex-wrap items-center gap-3 py-3"
+                  >
+                    <span className="w-24">
+                      <Chip tone={priorityTone[p]}>{p}</Chip>
+                    </span>
+
+                    <span className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                      after
+
+                      <input
+                        type="number"
+                        min="0"
+                        value={
+                          timeDraft[p] !== undefined
+                            ? timeDraft[p]
+                            : config.Time ?? 0
+                        }
+                        className={`${inputCls} w-20`}
+                        disabled={prioritySaving}
+                        onChange={(e) =>
+                          setTimeDraft((prev) => ({
+                            ...prev,
+                            [p]: e.target.value,
+                          }))
+                        }
+                        onBlur={() => {
+                          if (timeDraft[p] === undefined) return;
+
+                          const value = timeDraft[p];
+                          setTimeDraft((prev) => {
+                            const next = { ...prev };
+                            delete next[p];
+                            return next;
+                          });
+
+                          if (
+                            value !== "" &&
+                            Number(value) !== config.Time
+                          ) {
+                            updatePriorityRule(p, "Time", value);
+                          }
+                        }}
+                      />
+
+                      h →
+
+                      <select
+                        className={inputCls}
+                        value={selectedEmployeeId}
+                        disabled={
+                          employeesLoading ||
+                          employees.length === 0 ||
+                          prioritySaving
+                        }
+                        onChange={(e) =>
+                          updatePriorityRule(
+                            p,
+                            "employeeId",
+                            e.target.value || null
+                          )
+                        }
+                      >
+                        <option value="">
+                          Select employee
+                        </option>
+
+                        {selectedEmployeeId &&
+                          !selectedEmployee && (
+                            <option value={selectedEmployeeId}>
+                              {selectedEmployeeName || "Current employee"}
+                            </option>
+                          )}
+
+                        {employees.map((emp) => (
+                          <option key={emp._id} value={emp._id}>
+                            {emp.name}
+                          </option>
+                        ))}
+                      </select>
+                    </span>
+                  </div>
+                );
+              })}
             </div>
-          ))}
-        </div>
+
+            {prioritySaving && (
+              <p className="mt-3 flex items-center gap-2 text-xs text-sky-700">
+                <Loader2 size={14} className="animate-spin" />
+                Saving escalation rules...
+              </p>
+            )}
+          </>
+        )}
       </Panel>
 
       <Panel title={`Currently escalated (${L.length})`}>
         {L.length ? (
           <div className="divide-y divide-slate-200">
             {L.map((t) => (
-              <div key={t.id} className="flex items-center justify-between gap-3 py-3">
+              <div
+                key={t.id}
+                className="flex items-center justify-between gap-3 py-3"
+              >
                 <span className="text-sm">
                   <b className="block text-[#0b2f45]">{nm(t)}</b>
                   <span className="text-xs text-slate-500">
-                    {t.as} · {t.pr}
+                    {employees.find((emp) => emp._id === t.as)?.name ||
+    t.asName ||
+    "Unknown Employee"} · {t.pr}
                   </span>
                 </span>
-                <Chip tone="rose">→ {S.esc[t.pr].to}</Chip>
+                <Chip tone="rose">
+                  → {S.esc[t.pr].to}
+                </Chip>
               </div>
             ))}
           </div>
