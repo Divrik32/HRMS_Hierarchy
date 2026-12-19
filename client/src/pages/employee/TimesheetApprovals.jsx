@@ -144,7 +144,7 @@ const burstGlitter = (el) => {
 
 const headings = [
   "Employee", "Role", "Date", "Task Type", "Project", "Task / Module", "Description",
-  "Estimated", "Start Time", "End Time", "Working Time",
+  "Estimated", "Start Time", "Break Details", "End Time", "Working Time",
   "Employee Justification", "Efficiency", "Action",
 ];
 
@@ -1469,6 +1469,44 @@ export default function TimesheetApprovals() {
                             <td className="whitespace-nowrap px-4 py-4">
                               {formatDateTime(item.startTime)}
                             </td>
+                            <td className="min-w-[180px] px-4 py-4">
+  {item.breakTime?.startTime ? (
+    <div className="space-y-1 text-sm">
+      <p>
+        <span className="font-medium text-slate-600">Start:</span>{" "}
+        {new Date(item.breakTime.startTime).toLocaleTimeString("en-IN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true,
+          timeZone: "Asia/Kolkata",
+        })}
+      </p>
+
+      <p>
+        <span className="font-medium text-slate-600">End:</span>{" "}
+        {item.breakTime.endTime
+          ? new Date(item.breakTime.endTime).toLocaleTimeString("en-IN", {
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: true,
+              timeZone: "Asia/Kolkata",
+            })
+          : "—"}
+      </p>
+
+      <p>
+        <span className="font-medium text-amber-700">Duration:</span>{" "}
+        <span className="font-medium text-amber-700">
+          {item.breakTime.duration != null
+            ? formatMinutes(item.breakTime.duration)
+            : "—"}
+        </span>
+      </p>
+    </div>
+  ) : (
+    "—"
+  )}
+</td>
                             <td className="whitespace-nowrap px-4 py-4">
                               {formatDateTime(item.endTime)}
                             </td>
