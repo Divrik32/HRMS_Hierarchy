@@ -101,6 +101,23 @@ const formatHours = (value) => {
   return `${minutes} min`;
 };
 
+const formatMinutes = (value) => {
+  const totalMinutes = Math.round(Number(value) || 0);
+
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+
+  if (hours > 0 && minutes > 0) {
+    return `${hours} hrs ${minutes} min`;
+  }
+
+  if (hours > 0) {
+    return `${hours} hrs`;
+  }
+
+  return `${minutes} min`;
+};
+
 const getEmployeeStatus = (dailySummary = []) => {
   const totalTimesheets = dailySummary.reduce(
     (total, day) => total + (day.totalTimesheets || 0),
@@ -291,8 +308,8 @@ const AllEmployeesTimesheetReportsForHR = () => {
         row[formatDate(date)] = isHoliday
           ? day.holidayName || day.status
           : day?.totalTimesheets > 0
-            ? formatHours(day.workingHours)
-            : 0;
+  ? `${formatHours(day.workingHours)} | Break: ${formatMinutes(day.totalBreakMinutes)}`
+  : 0;
       });
 
       const totalHours = employee.totalWorkingHours || 0;
@@ -650,18 +667,22 @@ const AllEmployeesTimesheetReportsForHR = () => {
                                   {day.status}
                                 </span>
                               ) : day?.totalTimesheets > 0 ? (
-                                <div>
-                                  <span className="font-medium text-slate-800">
-                                    {formatHours(day.workingHours)}
-                                  </span>
+  <div>
+    <span className="block font-medium text-slate-800">
+      {formatHours(day.workingHours)}
+    </span>
 
-                                  {day.pendingCount > 0 && (
-                                    <span className="mt-1 block text-[10px] text-amber-600">
-                                      Pending
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
+    <span className="mt-1 block text-[10px] text-slate-500">
+      Break → {formatMinutes(day.totalBreakMinutes)}
+    </span>
+
+    {day.pendingCount > 0 && (
+      <span className="mt-1 block text-[10px] text-amber-600">
+        Pending
+      </span>
+    )}
+  </div>
+) : (
                                 <span className="text-slate-400">–</span>
                               )}
                             </td>

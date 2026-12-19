@@ -2580,7 +2580,6 @@ export const syncCompletedDrafts = async (req, res) => {
 // Excludes Rejected Timesheets
 // Timezone: Asia/Kolkata
 // =====================================================
-
 export const getLastWeekEmployeeWorkSummary = async (req, res) => {
   try {
     // =========================================
@@ -2810,7 +2809,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       },
     })
       .select(
-        "employeeId startTime endTime breakTime approvalStatus"
+        "employeeId startTime endTime breakTime.duration approvalStatus"
       )
       .lean();
 
@@ -2847,31 +2846,16 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       }
 
       // =======================================
-      // CALCULATE BREAK DURATION
+      // GET BREAK DURATION IN MINUTES
+      // FROM TIMESHEET MODEL
       // =======================================
 
-      let breakDuration = 0;
+      const breakMinutes = Math.max(
+        0,
+        Number(timesheet.breakTime?.duration) || 0
+      );
 
-      if (
-        timesheet.breakTime?.startTime &&
-        timesheet.breakTime?.endTime
-      ) {
-        const breakStart = new Date(
-          timesheet.breakTime.startTime
-        ).getTime();
-
-        const breakEnd = new Date(
-          timesheet.breakTime.endTime
-        ).getTime();
-
-        if (
-          Number.isFinite(breakStart) &&
-          Number.isFinite(breakEnd) &&
-          breakEnd >= breakStart
-        ) {
-          breakDuration = breakEnd - breakStart;
-        }
-      }
+      const breakDuration = breakMinutes * 60000;
 
       // =======================================
       // WORKING TIME = END - START - BREAK
@@ -2890,6 +2874,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
       if (!summaryMap.has(key)) {
         summaryMap.set(key, {
           totalWorkingMilliseconds: 0,
+          totalBreakMinutes: 0,
           totalTimesheets: 0,
           pendingCount: 0,
           approvedCount: 0,
@@ -2900,6 +2885,8 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
 
       item.totalWorkingMilliseconds +=
         workingMilliseconds;
+
+      item.totalBreakMinutes += breakMinutes;
 
       item.totalTimesheets++;
 
@@ -2938,6 +2925,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
               date,
               workingHours: holiday.label,
               workingMinutes: holiday.label,
+              totalBreakMinutes: 0,
               totalTimesheets: 0,
               pendingCount: 0,
               approvedCount: 0,
@@ -2951,6 +2939,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
             date,
             workingHours: 0,
             workingMinutes: 0,
+            totalBreakMinutes: 0,
             totalTimesheets: 0,
             pendingCount: 0,
             approvedCount: 0,
@@ -2972,6 +2961,10 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
           ).toFixed(2)
         );
 
+        const totalBreakMinutes = Math.round(
+          item.totalBreakMinutes
+        );
+
         const status =
           item.pendingCount > 0
             ? "Pending"
@@ -2981,6 +2974,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
           date,
           workingHours,
           workingMinutes,
+          totalBreakMinutes,
           totalTimesheets: item.totalTimesheets,
           pendingCount: item.pendingCount,
           approvedCount: item.approvedCount,
@@ -3060,7 +3054,6 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
 // =============================================
 // SAVE COMPLETED TASK TO TEMPORARY COLLECTION
 // =============================================
-
 export const saveCompletedDraftForAutoSync = async (
   req,
   res
