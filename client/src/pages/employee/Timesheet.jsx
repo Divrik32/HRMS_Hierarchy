@@ -1937,6 +1937,9 @@ const exportAllTimesheetsToExcel = (
       Description: item.description || "—",
       Estimated: formatMinutes(item.estimatedTime),
       "Start Time": formatTime(item.startTime),
+      "Break Start Time": formatTime(item.breakTime?.startTime),
+      "Break End Time": formatTime(item.breakTime?.endTime), 
+      "Break Duration": item.breakTime?.duration == null ? "—" : formatMinutes(item.breakTime.duration),
       "End Time": formatTime(item.endTime),
       "Working Time": formatMinutes(item.totalCompletionTime),
       Efficiency: item.efficiency == null ? "—" : `${item.efficiency}%`,
@@ -3342,7 +3345,7 @@ const mainExportRecords = useMemo(() => {
 
         <div className="min-h-0 flex-1 overflow-auto">
 
-          <table className="w-full min-w-[2300px] text-left text-sm text-slate-800">
+          <table className="w-full min-w-[2800px] text-left text-sm text-slate-800">
 
             <thead className="sticky top-0 z-20 bg-gradient-to-r from-[#0b2f45] to-[#14506f] text-xs uppercase tracking-wide text-white">
 
@@ -3355,6 +3358,9 @@ const mainExportRecords = useMemo(() => {
                   "Description",
                   "Estimated",
                   "Start Time",
+                    "Break Start Time",
+  "Break End Time",
+  "Break Duration",
                   "End Time",
                   "Working Time",
                   "Efficiency",
@@ -3377,7 +3383,7 @@ const mainExportRecords = useMemo(() => {
               {allTimesheetRecords.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={12}
+                    colSpan={15}
                     className="py-20 text-center text-slate-500"
                   >
                     No timesheet records found for the selected date range.
@@ -3430,6 +3436,22 @@ const mainExportRecords = useMemo(() => {
                       <td className="whitespace-nowrap px-4 py-4">
                         {formatTime(item.startTime)}
                       </td>
+                      {/* Break Start Time */}
+<td className="whitespace-nowrap px-4 py-4">
+  {formatTime(item.breakTime?.startTime)}
+</td>
+
+{/* Break End Time */}
+<td className="whitespace-nowrap px-4 py-4">
+  {formatTime(item.breakTime?.endTime)}
+</td>
+
+{/* Break Duration */}
+<td className="whitespace-nowrap px-4 py-4 font-medium">
+  {item.breakTime?.duration == null
+    ? "—"
+    : formatMinutes(item.breakTime.duration)}
+</td>
 
                       <td className="whitespace-nowrap px-4 py-4">
                         {formatTime(item.endTime)}
