@@ -283,3 +283,74 @@ export const getCompanyNotifications = async (req, res) => {
     });
   }
 };
+
+export const replyToNotification = async (req, res) => {
+  try {
+    const employeeId = req.user?.id;
+    const companyId = req.user?.companyId;
+    const { notificationId } = req.params;
+    const { reply } = req.body;
+
+    if (!employeeId || !companyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Employee or company information is missing.",
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(notificationId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid notification ID.",
+      });
+    }
+
+    if (!reply || !reply.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Reply message is required.",
+      });
+    }
+
+    const notification = await Notification.findOneAndUpdate(
+      {
+        _id: notificationId,
+        employeeId,
+        companyId,
+      },
+      {
+        $push: {
+          replies: {
+            message: reply.trim(),
+            repliedAt: new Date(),
+          },
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
+
+    if (!notification) {
+      return res.status(404).json({
+        success: false,
+        message: "Notification not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Reply sent successfully.",
+      notification,
+    });
+  } catch (error) {
+    console.error("Reply Notification Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to send reply.",
+      error: error.message,
+    });
+  }
+};

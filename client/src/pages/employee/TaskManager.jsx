@@ -9,6 +9,8 @@ import {
   ClipboardList,
   Loader2,
   X,
+  MessageSquare,
+  ChevronDown,
 } from "lucide-react";
 import api from "../../api/axios";
 
@@ -357,6 +359,7 @@ export default function TaskManager() {
     };
   }, []);
   const [tab, setTab] = useState("dash");
+  const [fProject, setFProject] = useState("");
   const [fAs, setFAs] = useState("");
   const [fSt, setFSt] = useState("");
   const [form, setForm] = useState(null); // { id: string|null, d: {...} }
@@ -856,18 +859,21 @@ export default function TaskManager() {
         <main>
           {tab === "dash" && <Dashboard S={S} employees={employees} />}
           {tab === "tasks" && (
-            <Tasks
-              S={S}
-              employees={employees}
-              fAs={fAs}
-              fSt={fSt}
-              setFAs={setFAs}
-              setFSt={setFSt}
-              upd={upd}
-              del={del}
-              openForm={openForm}
-              openLog={setLogId}
-            />
+<Tasks
+  S={S}
+  employees={employees}
+  projects={projects}
+  fProject={fProject}
+  setFProject={setFProject}
+  fAs={fAs}
+  fSt={fSt}
+  setFAs={setFAs}
+  setFSt={setFSt}
+  upd={upd}
+  del={del}
+  openForm={openForm}
+  openLog={setLogId}
+/>
           )}
           {tab === "rem" && (
             <Reminders
@@ -1161,21 +1167,33 @@ function Dashboard({ S, employees }) {
         </Panel>
 
         <Panel title="Workload">
-          {employees.length ? (
-            <div className="divide-y divide-slate-200">
-              {employees.map((emp) => {
-                const a = T.filter((t) => t.as === emp._id && t.st !== "Done").length;
-                return (
-                  <div key={emp._id} className="flex items-center justify-between py-2.5">
-                    <span className="text-sm font-medium text-slate-800">{emp.name}</span>
-                    <Chip tone={a ? "sky" : "slate"}>{a} open</Chip>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <Muted>No employees found.</Muted>
-          )}
+{employees.map((emp) => {
+  const openCount = T.filter(
+    (t) => t.as === emp._id && t.st !== "Done"
+  ).length;
+
+  const closedCount = T.filter(
+    (t) => t.as === emp._id && t.st === "Done"
+  ).length;
+
+  return (
+    <div key={emp._id} className="flex items-center justify-between py-2.5">
+      <span className="text-sm font-medium text-slate-800">
+        {emp.name}
+      </span>
+
+      <div className="flex items-center gap-2">
+        <Chip tone={openCount ? "sky" : "slate"}>
+          {openCount} open
+        </Chip>
+
+        <Chip tone={closedCount ? "emerald" : "slate"}>
+          {closedCount} closed
+        </Chip>
+      </div>
+    </div>
+  );
+})}
         </Panel>
 
         <Panel title="Needs attention">
@@ -1210,8 +1228,13 @@ const rowTone = (t, i) => {
   return "bg-yellow-50 hover:bg-yellow-100";
 };
 
-function Tasks({ S, employees, fAs, fSt, setFAs, setFSt, upd, del, openForm, openLog }) {
-  const L = S.tasks.filter((t) => (!fAs || t.as === fAs) && (!fSt || t.st === fSt));
+function Tasks({ S, employees, projects, fProject, setFProject, fAs, setFAs, fSt, setFSt, upd, del, openForm, openLog, }) {
+  const L = S.tasks.filter(
+    (t) =>
+      (!fProject || t.projectId === fProject) &&
+      (!fAs || t.as === fAs) &&
+      (!fSt || t.st === fSt)
+  );
   const heads = [
     "Task type",
     "Project name",
@@ -1237,34 +1260,50 @@ function Tasks({ S, employees, fAs, fSt, setFAs, setFSt, upd, del, openForm, ope
           </p>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <Field label="Assignee">
-            <select
-              className={`${inputCls} w-full sm:w-52`}
-              value={fAs}
-              onChange={(e) => setFAs(e.target.value)}
-            >
-              <option value="">All assignees</option>
-              {employees.map((emp) => (
-                <option key={emp._id} value={emp._id}>
-                  {emp.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Status">
-            <select
-              className={`${inputCls} w-full sm:w-44`}
-              value={fSt}
-              onChange={(e) => setFSt(e.target.value)}
-            >
-              <option value="">All statuses</option>
-              {ST.map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-          </Field>
-        </div>
+<div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+  <Field label="Project">
+    <select
+      className={`${inputCls} w-full sm:w-52`}
+      value={fProject}
+      onChange={(e) => setFProject(e.target.value)}
+    >
+      <option value="">All projects</option>
+      {projects.map((project) => (
+        <option key={project._id} value={project._id}>
+          {project.projectName}
+        </option>
+      ))}
+    </select>
+  </Field>
+
+  <Field label="Assignee">
+    <select
+      className={`${inputCls} w-full sm:w-52`}
+      value={fAs}
+      onChange={(e) => setFAs(e.target.value)}
+    >
+      <option value="">All assignees</option>
+      {employees.map((emp) => (
+        <option key={emp._id} value={emp._id}>
+          {emp.name}
+        </option>
+      ))}
+    </select>
+  </Field>
+
+  <Field label="Status">
+    <select
+      className={`${inputCls} w-full sm:w-44`}
+      value={fSt}
+      onChange={(e) => setFSt(e.target.value)}
+    >
+      <option value="">All statuses</option>
+      {ST.map((p) => (
+        <option key={p}>{p}</option>
+      ))}
+    </select>
+  </Field>
+</div>
       </div>
 
       <div className="max-h-[640px] overflow-auto">
@@ -1394,6 +1433,126 @@ function Tasks({ S, employees, fAs, fSt, setFAs, setFSt, upd, del, openForm, ope
   );
 }
 
+/* ---------- Employee replies thread ---------- */
+const REPLIES_PREVIEW = 2;
+
+function RepliesThread({ replies, employeeName }) {
+  const [expanded, setExpanded] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+
+  // newest first
+  const sorted = [...replies].sort(
+    (a, b) =>
+      new Date(b.repliedAt || 0).getTime() -
+      new Date(a.repliedAt || 0).getTime()
+  );
+
+  const visible = expanded ? sorted : sorted.slice(0, REPLIES_PREVIEW);
+  const hiddenCount = sorted.length - REPLIES_PREVIEW;
+  const initial = (employeeName || "?").trim().charAt(0).toUpperCase();
+
+  return (
+    <div className="mt-4 border-t border-slate-900/10 pt-4">
+      <button
+        type="button"
+        onClick={() => setCollapsed((v) => !v)}
+        aria-expanded={!collapsed}
+        title={collapsed ? "Expand replies" : "Minimize replies"}
+        className="group flex w-full items-center gap-2 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+      >
+        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-sky-100 text-sky-700">
+          <MessageSquare size={13} />
+        </span>
+        <h4 className="text-sm font-bold text-[#0b2f45]">Employee replies</h4>
+        <span className="rounded-full bg-sky-600 px-2 py-0.5 text-[11px] font-bold leading-none text-white">
+          {sorted.length}
+        </span>
+
+        <span className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-sky-700 transition group-hover:bg-sky-100">
+          {collapsed ? "Expand" : "Minimize"}
+          <ChevronDown
+            size={14}
+            className={`transition-transform ${collapsed ? "" : "rotate-180"}`}
+          />
+        </span>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {!collapsed && (
+          <motion.div
+            key="replies-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.25, ease: "easeInOut" }}
+            className="overflow-hidden"
+          >
+      <ul className="mt-3 space-y-3">
+        <AnimatePresence initial={false}>
+          {visible.map((reply, index) => (
+            <motion.li
+              key={reply._id || `${reply.repliedAt}-${index}`}
+              layout="position"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+              className="flex items-start gap-3"
+            >
+              <span
+                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#14506f] to-[#348aaf] text-xs font-bold text-white shadow-sm"
+                aria-hidden="true"
+              >
+                {initial}
+              </span>
+
+              <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                    {employeeName || "Employee"}
+                    {index === 0 && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                        Latest
+                      </span>
+                    )}
+                  </span>
+                  <time className="text-xs text-slate-500">
+                    {reply.repliedAt ? fmt(new Date(reply.repliedAt).getTime()) : "—"}
+                  </time>
+                </div>
+
+                <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">
+                  {reply.message}
+                </p>
+              </div>
+            </motion.li>
+          ))}
+        </AnimatePresence>
+      </ul>
+
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="mt-3 ml-11 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-100"
+        >
+          <ChevronDown
+            size={14}
+            className={`transition-transform ${expanded ? "rotate-180" : ""}`}
+          />
+          {expanded
+            ? "Show fewer replies"
+            : `Show ${hiddenCount} older ${hiddenCount === 1 ? "reply" : "replies"}`}
+        </button>
+      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 /* ---------- Reminders (company-wide backend notifications) ---------- */
 function Reminders({ notifications, loading, error }) {
   const L = [...notifications].sort(
@@ -1435,7 +1594,7 @@ function Reminders({ notifications, loading, error }) {
                 key={notification._id}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                className={`flex items-start justify-between gap-4 rounded-2xl border p-4 ${
+                className={`rounded-2xl border p-4 sm:p-5 ${
                   acknowledged
                     ? "border-emerald-200 bg-emerald-50"
                     : isDue
@@ -1443,29 +1602,40 @@ function Reminders({ notifications, loading, error }) {
                     : "border-slate-200 bg-slate-50"
                 }`}
               >
-                <div className="min-w-0 space-y-0.5 text-sm">
-                  <b className="text-[#0b2f45]">{employeeName}</b>
-                  <p className="text-slate-600">
-                    Task: {task.task || task.description || "Assigned Task"}
-                  </p>
-                  <p className="font-medium text-slate-700">
-                    {notification.title || "Task Due"}
-                  </p>
-                  <p className="text-slate-600">{notification.message || ""}</p>
-                  <p className="pt-1 text-xs text-slate-500">
-                    Fires: {dueDate ? fmt(dueDate) : "—"}
-                  </p>
+                {/* ---------- top: details + status ---------- */}
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-0.5 text-sm">
+                    <b className="text-[#0b2f45]">{employeeName}</b>
+                    <p className="text-slate-600">
+                      Task: {task.task || task.description || "Assigned Task"}
+                    </p>
+                    <p className="font-medium text-slate-700">
+                      {notification.title || "Task Due"}
+                    </p>
+                    <p className="text-slate-600">{notification.message || ""}</p>
+                    <p className="pt-1 text-xs text-slate-500">
+                      Fires: {dueDate ? fmt(dueDate) : "—"}
+                    </p>
+                  </div>
+
+                  <div className="shrink-0">
+                    {acknowledged ? (
+                      <Chip tone="emerald">Acknowledged</Chip>
+                    ) : isDue ? (
+                      <Chip tone="amber">Snoozed</Chip>
+                    ) : (
+                      <Chip tone="slate">Scheduled</Chip>
+                    )}
+                  </div>
                 </div>
 
-                <span className="shrink-0">
-                  {acknowledged ? (
-                    <Chip tone="emerald">Acknowledged</Chip>
-                  ) : isDue ? (
-                    <Chip tone="amber">Snoozed</Chip>
-                  ) : (
-                    <Chip tone="slate">Scheduled</Chip>
-                  )}
-                </span>
+                {/* ---------- bottom: replies thread (full width) ---------- */}
+                {notification.replies?.length > 0 && (
+                  <RepliesThread
+                    replies={notification.replies}
+                    employeeName={employeeName}
+                  />
+                )}
               </motion.div>
             );
           })}

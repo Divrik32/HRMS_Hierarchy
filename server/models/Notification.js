@@ -64,6 +64,19 @@ const notificationSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    replies: [
+  {
+    message: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    repliedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+],
 
     lastReminderAt: {
       type: Date,

@@ -6,7 +6,7 @@ import {Clock3, Plus, RefreshCw, Search, Play, Square, Coffee, CheckCircle2, XCi
 import api from "../../api/axios";
 import { toast } from "react-toastify";
 import * as XLSX from "xlsx-js-style";
-import { FileSpreadsheet, Eye } from "lucide-react";
+import { FileSpreadsheet, Eye, MessageSquare, Send } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 
 import {
@@ -305,6 +305,36 @@ export default function Timesheet() {
   const [employeeScopeKey, setEmployeeScopeKey] = useState(null);
   const autoInlineRowRef = useRef(null);
   const [currentTime, setCurrentTime] = useState(Date.now());
+  const [replyOpenId, setReplyOpenId] = useState(null);
+const [replyText, setReplyText] = useState("");
+const [replySending, setReplySending] = useState(false);
+const handleSendNotificationReply = async (notificationId) => {
+  try {
+    if (!replyText.trim()) {
+      toast.error("Please enter your reply.");
+      return;
+    }
+
+    setReplySending(true);
+
+    await api.post(`/notifications/${notificationId}/reply`, {
+      reply: replyText.trim(),
+    });
+
+    toast.success("Reply sent successfully.");
+
+    setReplyText("");
+    setReplyOpenId(null);
+
+    await loadNotifications();
+  } catch (error) {
+    toast.error(
+      error.response?.data?.message || "Failed to send reply."
+    );
+  } finally {
+    setReplySending(false);
+  }
+};
 useEffect(() => {
   const interval = setInterval(() => {
     setCurrentTime(Date.now());
@@ -515,7 +545,7 @@ useEffect(() => {
         updated.add(id);
         return updated;
       });
-    }, 10000);
+    }, 60000);
 
     notificationTimersRef.current.set(id, timer);
   });
@@ -2716,90 +2746,187 @@ const mainExportRecords = useMemo(() => {
 
 {/* ================= STACKED TASK NOTIFICATIONS ================= */}
 
-<AnimatePresence>
+<AnimatePresence initial={false}>
   {notifications
-    .filter(
-      (notification) =>
-        !hiddenNotificationIds.has(
-          String(notification._id)
-        )
-    )
-    .map((notification) => (
-      <motion.div
-        key={notification._id}
-        initial={{ opacity: 0, y: -8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -8 }}
-        transition={{ duration: 0.2 }}
-        className="relative mb-3 flex items-stretch gap-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm dark:border-amber-700 dark:bg-amber-950/30"
-      >
-        {/* NOTIFICATION CONTENT */}
-        <div className="flex min-w-0 flex-1 items-start gap-3 pr-2">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300">
-            <Clock3 size={21} />
-          </div>
+    .filter((notification) => {
+      const id = String(notification._id);
+      // Reply likhar somoy notification auto-hide hobe na
+      return !hiddenNotificationIds.has(id) || replyOpenId === id;
+    })
+    .map((notification) => {
+      const id = String(notification._id);
+      const isReplyOpen = replyOpenId === id;
 
-          <div className="min-w-0 flex-1">
-            <h3 className="pr-6 font-bold text-amber-950 dark:text-amber-200">
-              {notification.title}
-            </h3>
-
-            <p className="mt-1 text-sm leading-relaxed text-amber-900 dark:text-amber-100">
-              {notification.message}
-            </p>
-
-            {notification.taskAllocationId && (
-              <p className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300">
-                Task:{" "}
-                {notification.taskAllocationId.task ||
-                  notification.taskAllocationId.description ||
-                  "Assigned Task"}
-              </p>
-            )}
-
-            <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
-              Due: {formatDateTime(notification.dueDate)}
-            </p>
-          </div>
-        </div>
-
-        {/* CROSS BUTTON - TOP RIGHT */}
-        <button
-          type="button"
-          onClick={() =>
-            handleDismissNotification(notification._id)
-          }
-          className="absolute right-3 top-2 inline-flex h-7 w-7 items-center justify-center rounded-lg text-amber-800 transition hover:bg-amber-200 dark:text-amber-200 dark:hover:bg-amber-900"
-          title="Dismiss notification"
-          aria-label="Dismiss notification"
+      return (
+        <motion.div
+          key={id}
+          layout="position"
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          transition={{ duration: 0.2 }}
+          className="relative mb-3 overflow-hidden rounded-2xl border border-amber-300 bg-amber-50 shadow-sm dark:border-amber-700 dark:bg-amber-950/30"
         >
-          <X size={18} />
-        </button>
+          {/* ---------- TOP: CONTENT ---------- */}
+          <div className="flex items-start gap-3 p-4 pr-12">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300">
+              <Clock3 size={21} />
+            </div>
 
-        {/* ACKNOWLEDGE BUTTON - RIGHT SIDE, BOTTOM ALIGNED */}
-        <div className="flex shrink-0 items-end justify-end">
+            <div className="min-w-0 flex-1">
+              <h3 className="font-bold text-amber-950 dark:text-amber-200">
+                {notification.title}
+              </h3>
+
+              <p className="mt-1 text-sm leading-relaxed text-amber-900 dark:text-amber-100">
+                {notification.message}
+              </p>
+
+              {notification.taskAllocationId && (
+                <p className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                  Task:{" "}
+                  {notification.taskAllocationId.task ||
+                    notification.taskAllocationId.description ||
+                    "Assigned Task"}
+                </p>
+              )}
+
+              <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+                Due: {formatDateTime(notification.dueDate)}
+              </p>
+            </div>
+          </div>
+
+          {/* ---------- CLOSE (X) ---------- */}
           <button
             type="button"
-            onClick={() =>
-              handleAcknowledgeNotification(notification._id)
-            }
-            className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
-            title="Acknowledge notification"
-            aria-label="Acknowledge notification"
+            onClick={() => handleDismissNotification(notification._id)}
+            className="absolute right-3 top-3 inline-flex h-7 w-7 items-center justify-center rounded-lg text-amber-800 transition hover:bg-amber-200 dark:text-amber-200 dark:hover:bg-amber-900"
+            title="Dismiss notification"
+            aria-label="Dismiss notification"
           >
-            <Check size={14} />
-            Acknowledge
+            <X size={18} />
           </button>
-        </div>
-      </motion.div>
-    ))}
+
+          {/* ---------- ACTION ROW: Reply (left) + Acknowledge ---------- */}
+          <div className="flex items-center justify-end gap-2 px-4 pb-4">
+            <button
+              type="button"
+              onClick={() => {
+                setReplyOpenId(isReplyOpen ? null : id);
+                setReplyText("");
+              }}
+              aria-expanded={isReplyOpen}
+              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-bold shadow-sm transition ${
+                isReplyOpen
+                  ? "border-sky-600 bg-sky-600 text-white hover:bg-sky-700"
+                  : "border-sky-300 bg-white text-sky-700 hover:bg-sky-50"
+              }`}
+            >
+              <MessageSquare size={14} />
+              Reply
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleAcknowledgeNotification(notification._id)}
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
+              title="Acknowledge notification"
+              aria-label="Acknowledge notification"
+            >
+              <Check size={14} />
+              Acknowledge
+            </button>
+          </div>
+
+          {/* ---------- REPLY SECTION (opens below the notification) ---------- */}
+          <AnimatePresence initial={false}>
+            {isReplyOpen && (
+              <motion.div
+                key="reply-section"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.25, ease: "easeInOut" }}
+                className="overflow-hidden"
+              >
+                <div className="border-t border-amber-200 bg-white/80 p-4">
+                  <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                    <MessageSquare size={15} className="text-sky-600" />
+                    Your Reply
+                  </label>
+
+                  <textarea
+                    autoFocus
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setReplyOpenId(null);
+                        setReplyText("");
+                      }
+                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        handleSendNotificationReply(notification._id);
+                      }
+                    }}
+                    disabled={replySending}
+                    rows={4}
+                    placeholder="Describe why the task is delayed or how much more time it will take..."
+                    className="w-full resize-y rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-200 disabled:opacity-60"
+                  />
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">
+                      Ctrl + Enter to send · Esc to close
+                    </p>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={replySending}
+                        onClick={() => {
+                          setReplyOpenId(null);
+                          setReplyText("");
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={replySending || !replyText.trim()}
+                        onClick={() =>
+                          handleSendNotificationReply(notification._id)
+                        }
+                        className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {replySending ? (
+                          <>
+                            <RefreshCw size={14} className="animate-spin" />
+                            Sending...
+                          </>
+                        ) : (
+                          <>
+                            <Send size={14} />
+                            Send Reply
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+      );
+    })}
 </AnimatePresence>
 
-
 {/* ================= REJECTED RECORDS ================= */}
-
 <section className="overflow-hidden rounded-3xl border border-rose-200 bg-white shadow-[0_20px_50px_-20px_rgba(127,29,29,0.2)]">
-
   <div className="border-b border-rose-200 bg-gradient-to-r from-rose-50 to-orange-50 p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
