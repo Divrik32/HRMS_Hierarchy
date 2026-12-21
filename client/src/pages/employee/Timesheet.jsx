@@ -992,8 +992,7 @@ const hasAnotherRunningTask = (currentId) => {
 
   return allTasks.some((task) => {
     if (
-      !task ||
-      !["In Progress", "On Break"].includes(task.taskStatus)
+      !task || task.taskStatus !== "In Progress"
     ) {
       return false;
     }
@@ -2357,8 +2356,9 @@ const mainExportRecords = useMemo(() => {
   display={formatMinutes(item.estimatedTime)}
   min="1"
   saving={savingEdit}
-  canEdit={
+canEdit={
   !locked &&
+  !item.taskAllocationId &&
   !(item.clientTimesheetId && item.taskStatus === "Completed")
 }
   label="estimated time"

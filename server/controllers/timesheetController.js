@@ -605,8 +605,28 @@ export const startTask = async (req, res) => {
       const doc = await Timesheet.findOne({ _id: id, companyId, employeeId }).session(session);
       if (!doc) throw taskActionError(404, "Your timesheet was not found.");
       if (doc.approvalStatus !== "Pending") throw taskActionError(403, "Only pending timesheets can be started.");
-      if (doc.taskStatus !== "Not Started" || doc.startTime || doc.endTime) throw taskActionError(400, "This task has already been started or completed.");
-      doc.startTime = new Date();
+      if (doc.taskStatus !== "Not Started" || doc.startTime || doc.endTime) {
+  throw taskActionError(400, "This task has already been started or completed.");
+}
+
+// Prevent starting another task while a different task is In Progress.
+// Tasks that are On Break will not block a new task.
+const anotherRunningTask = await Timesheet.findOne({
+  _id: { $ne: doc._id },
+  companyId,
+  employeeId,
+  taskStatus: "In Progress",
+  endTime: null,
+}).session(session);
+
+if (anotherRunningTask) {
+  throw taskActionError(
+    400,
+    "Please put your current task on break before starting another task."
+  );
+}
+
+doc.startTime = new Date();
       doc.taskStatus = "In Progress";
       await doc.save({ session });
       await updateTaskAllocationStatus(doc, "In Progress", session);
@@ -693,8 +713,27 @@ export const resumeTask = async (req, res) => {
     const timesheet = await runTaskTransaction(async (session) => {
       const doc = await Timesheet.findOne({ _id: id, companyId, employeeId }).session(session);
       if (!doc) throw taskActionError(404, "Your timesheet was not found.");
-      if (doc.taskStatus !== "On Break" || !doc.breakTime || doc.breakTime.endTime) throw taskActionError(400, "There is no active break to resume.");
-      const breakEndTime = new Date();
+if (doc.taskStatus !== "On Break" || !doc.breakTime || doc.breakTime.endTime) {
+  throw taskActionError(400, "There is no active break to resume.");
+}
+
+// Prevent resuming this task while another task is In Progress.
+const anotherRunningTask = await Timesheet.findOne({
+  _id: { $ne: doc._id },
+  companyId,
+  employeeId,
+  taskStatus: "In Progress",
+  endTime: null,
+}).session(session);
+
+if (anotherRunningTask) {
+  throw taskActionError(
+    400,
+    "Please put your current task on break before resuming this task."
+  );
+}
+
+const breakEndTime = new Date();
       const breakDurationMs = breakEndTime.getTime() - new Date(doc.breakTime.startTime).getTime();
       if (breakDurationMs < 0) throw taskActionError(400, "Invalid break time.");
       doc.breakTime.endTime = breakEndTime;

@@ -1051,16 +1051,19 @@ export default function TaskManager() {
                     </select>
                   </div>
                 </Field>
-
-                <Field label="SLA override in hours (blank = priority default)">
-                  <input
-                    type="number"
-                    min="1"
-                    className={inputCls}
-                    value={form.d.slaO}
-                    onChange={(e) => setF("slaO", e.target.value)}
-                  />
-                </Field>
+<Field label="SLA override in hours (blank = priority default)">
+  <input
+    type="number"
+    min="0.01"
+    step="any"
+    className={inputCls}
+    value={form.d.slaO}
+    onChange={(e) => setF("slaO", e.target.value)}
+  />
+</Field>
+                <p className="text-xs text-gray-500 mt-1">
+  Default SLA: Critical 4h · High 8h · Medium 24h · Low 72h
+</p>
               </div>
 
               <div className="flex items-center justify-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3">
@@ -1341,38 +1344,18 @@ function Tasks({ S, employees, projects, fProject, setFProject, fAs, setFAs, fSt
                     </div>
                   </td>
                   <td className="px-4 py-4">
-                    <select
-                      className={`${inputCls} w-full min-w-[160px]`}
-                      value={t.as}
-                      onChange={(e) => upd(t.id, "as", e.target.value)}
-                    >
-                      {!employees.some((e) => e._id === t.as) && (
-                        <option value={t.as}>{t.asName || "Unknown"}</option>
-                      )}
-                      {employees.map((emp) => (
-                        <option key={emp._id} value={emp._id}>
-                          {emp.name}
-                        </option>
-                      ))}
-                    </select>
+{/* <span className="font-medium"> */}
+  {employees.find((emp) => emp._id === t.as)?.name ||
+    t.asName ||
+    "Unknown"}
+{/* </span> */}
                   </td>
                   <td className="px-4 py-4">
                     <Chip tone={priorityTone[t.pr] || "slate"}>{t.pr}</Chip>
                   </td>
-                  <td className="px-4 py-4">
-                    <div className="flex flex-col items-start gap-1.5">
-                      <Chip tone={statusTone[t.st] || "slate"}>{t.st}</Chip>
-                      <select
-                        className={`${inputCls} w-full min-w-[140px] py-1.5`}
-                        value={t.st}
-                        onChange={(e) => upd(t.id, "st", e.target.value)}
-                      >
-                        {ST.map((p) => (
-                          <option key={p}>{p}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </td>
+<td className="px-4 py-4">
+  <Chip tone={statusTone[t.st] || "slate"}>{t.st}</Chip>
+</td>
                   <td className="px-4 py-4" style={{ minWidth: 150 }}>
                     <div className="flex items-center gap-2">
                       <input
