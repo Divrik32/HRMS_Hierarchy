@@ -454,7 +454,8 @@ useEffect(() => {
         ]
       : []),
     // Tickets - HR Only
-    ...(isHR
+    ...(isHR 
+        // || roleName.toLowerCase() === "vice president"
       ? [
           {
             id: "tickets",

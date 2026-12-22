@@ -3,6 +3,7 @@ import Timesheet from "../models/TimesheetModel.js";
 import CompOffLedger from "../models/CompOffLedger.js";
 import LeaveBalance from "../models/LeaveBalance.js";
 import Employee from "../models/Employee.js";
+import Holiday from "../models/Holiday.js";
 
 const MINUTES_PER_COMPOFF = 480;
 const TIMEZONE = "Asia/Kolkata";
@@ -25,11 +26,12 @@ const enqueue = (task) => {
 // GET DAILY APPROVED EXTRA WORK
 // =====================================================
 
+
 const getDailyExtraWork = async (companyId, employeeId, date) => {
   const start = new Date(`${date}T00:00:00+05:30`);
-  const end = new Date(`${date}T00:00:00+05:30`);
-  end.setDate(end.getDate() + 1);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
 
+  // Get total approved working minutes
   const result = await Timesheet.aggregate([
     {
       $match: {
@@ -56,11 +58,33 @@ const getDailyExtraWork = async (companyId, employeeId, date) => {
   const totalWorkingMinutes =
     result[0]?.totalWorkingMinutes || 0;
 
+  // Check whether the date is Sunday
+  const [year, month, day] = date.split("-").map(Number);
+
+  const isSunday =
+    new Date(Date.UTC(year, month - 1, day)).getUTCDay() === 0;
+
+  // Check whether the date is a company holiday
+  const isHoliday = await Holiday.exists({
+    companyId: new mongoose.Types.ObjectId(companyId),
+    date: {
+      $gte: start,
+      $lt: end,
+    },
+  });
+
+  // Sunday or Holiday: count all approved working minutes
+  if (isSunday || isHoliday) {
+    return totalWorkingMinutes;
+  }
+
+  // Normal working day: count only minutes above 8 hours
   return Math.max(
     totalWorkingMinutes - MINUTES_PER_COMPOFF,
     0
   );
 };
+
 
 // =====================================================
 // UPDATE EMPLOYEE COMP-OFF LEDGER FOR ONE DATE
