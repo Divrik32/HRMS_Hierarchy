@@ -273,6 +273,30 @@ removeUnstartedInlineRows: (state, action) => {
         (row) => !savedInlineIds.has(row.id)
       );
     },
+
+    removeSavedDraftsByClientTimesheetIds: (state, action) => {
+  const { clientTimesheetIds = [] } = action.payload || {};
+
+  if (!Array.isArray(clientTimesheetIds) || !clientTimesheetIds.length) {
+    return;
+  }
+
+  const savedIds = new Set(
+    clientTimesheetIds
+      .filter(Boolean)
+      .map((id) => String(id))
+  );
+
+  // Search every employee/company scope.
+  Object.keys(state.draftsByScope || {}).forEach((scopeKey) => {
+    state.draftsByScope[scopeKey] = (
+      state.draftsByScope[scopeKey] || []
+    ).filter(
+      (draft) =>
+        !savedIds.has(String(draft.clientTimesheetId))
+    );
+  });
+},
   },
 });
 
@@ -294,6 +318,7 @@ export const {
   removeUnstartedInlineRows,
 
   removeSavedCompletedTimesheets,
+  removeSavedDraftsByClientTimesheetIds,
 } = timesheetSlice.actions;
 
 // =====================================

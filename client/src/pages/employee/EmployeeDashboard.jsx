@@ -6,6 +6,7 @@ import { useParams } from "react-router-dom";
 import {
   selectCompletedTimesheetDrafts,
   removeSavedCompletedTimesheets,
+  removeSavedDraftsByClientTimesheetIds
 } from "../../redux/slices/timesheetSlice";
 import { useDispatch, useSelector } from "react-redux";
 
@@ -288,49 +289,49 @@ const handleEndDay = () => {
               );
 
               // 3. Save completed drafts before checkout
-              if (draftsToSync.length > 0) {
-                const syncResponse = await api.post(
-                  "/timesheets/sync-completed-drafts",
-                  {
-                    drafts: draftsToSync,
-                  }
-                );
+if (draftsToSync.length > 0) {
+  const syncResponse = await api.post(
+    "/timesheets/sync-completed-drafts",
+    { drafts: draftsToSync }
+  );
 
-                if (!syncResponse.data?.success) {
-                  throw new Error(
-                    syncResponse.data?.message ||
-                      "Failed to save completed timesheets."
-                  );
-                }
+  const syncData = syncResponse.data;
 
-                const savedIds =
-                  syncResponse.data?.savedClientTimesheetIds || [];
+  const savedIds = Array.isArray(
+    syncData?.savedClientTimesheetIds
+  )
+    ? syncData.savedClientTimesheetIds
+    : [];
 
-                if (!Array.isArray(savedIds)) {
-                  throw new Error(
-                    "Invalid timesheet sync response."
-                  );
-                }
+  // If every draft was successfully saved,
+  // all submitted IDs are confirmed.
+  const idsToRemove =
+    syncData?.success === true
+      ? draftsToSync.map(
+          (draft) => draft.clientTimesheetId
+        )
+      : savedIds;
 
-                // 4. Remove only drafts confirmed as saved by backend
-                if (savedIds.length > 0) {
-                  dispatch(
-                    removeSavedCompletedTimesheets({
-                      scopeKey: timesheetScopeKey,
-                      clientTimesheetIds: savedIds,
-                      inlineRowIds: [],
-                    })
-                  );
-                }
+  // Remove matching drafts from every Redux scope.
+  if (idsToRemove.length > 0) {
+    dispatch(
+      removeSavedDraftsByClientTimesheetIds({
+        clientTimesheetIds: idsToRemove,
+      })
+    );
+  }
 
-                // 5. Do not checkout if any draft was not saved
-                if (savedIds.length !== draftsToSync.length) {
-                  throw new Error(
-                    syncResponse.data?.message ||
-                      "Some completed timesheets could not be saved. Please try End Day again."
-                  );
-                }
-              }
+  // Do not checkout if any draft failed.
+  if (
+    syncData?.success !== true ||
+    idsToRemove.length !== draftsToSync.length
+  ) {
+    throw new Error(
+      syncData?.message ||
+      "Some completed timesheets could not be saved."
+    );
+  }
+}
 
               // 6. All completed drafts saved — now checkout
               const response = await api.patch(
