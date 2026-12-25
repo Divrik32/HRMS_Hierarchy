@@ -454,17 +454,17 @@ useEffect(() => {
         ]
       : []),
     // Tickets - HR Only
-    ...(isHR 
-        // || roleName.toLowerCase() === "vice president"
-      ? [
-          {
-            id: "tickets",
-            label: "Tickets",
-            path: `${basePath}/tickets`,
-            icon: Ticket,
-          },
-        ]
-      : []),
+    // ...(isHR 
+    //     // || roleName.toLowerCase() === "vice president"
+    //   ? [
+    //       {
+    //         id: "tickets",
+    //         label: "Tickets",
+    //         path: `${basePath}/tickets`,
+    //         icon: Ticket,
+    //       },
+    //     ]
+    //   : []),
   ];
 
   // Groups with only one visible child become a direct link,

@@ -833,7 +833,8 @@ export const updateEmployee = async (req, res) => {
 };
 
 // =====================================================
-// EMPLOYEE PASSWORD CHANGE REQUEST
+// EMPLOYEE — DIRECT PASSWORD CHANGE
+// No HR approval required.
 // =====================================================
 
 export const updateEmployeePassword = async (req, res) => {
@@ -855,7 +856,7 @@ export const updateEmployeePassword = async (req, res) => {
     if (!currentPassword || !newPassword) {
       return res.status(400).json({
         success: false,
-        message: "Current password and new password are required",
+        message: "Current password and new password are required.",
       });
     }
 
@@ -865,7 +866,7 @@ export const updateEmployeePassword = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "New password must be at least 6 characters",
+        message: "New password must be at least 6 characters.",
       });
     }
 
@@ -877,7 +878,7 @@ export const updateEmployeePassword = async (req, res) => {
     if (!employee) {
       return res.status(404).json({
         success: false,
-        message: "Employee not found",
+        message: "Employee not found.",
       });
     }
 
@@ -889,44 +890,24 @@ export const updateEmployeePassword = async (req, res) => {
     if (!isPasswordMatch) {
       return res.status(400).json({
         success: false,
-        message: "Current password is incorrect",
+        message: "Current password is incorrect.",
       });
     }
 
-    const existingRequest = await ProfileChangeRequest.findOne({
-      employeeId: employee._id,
-      requestType: "PASSWORD",
-      status: { $in: ["Pending", "Processing"] },
-    });
+    employee.password = await bcrypt.hash(newPassword, 10);
 
-    if (existingRequest) {
-      return res.status(409).json({
-        success: false,
-        message: "A password change request is already pending",
-      });
-    }
+    await employee.save();
 
-    const passwordHash = await bcrypt.hash(newPassword, 10);
-
-    const request = await ProfileChangeRequest.create({
-      employeeId: employee._id,
-      companyId: employee.companyId,
-      requestType: "PASSWORD",
-      action: "CHANGE",
-      passwordHash,
-    });
-
-    return res.status(201).json({
+    return res.status(200).json({
       success: true,
-      message: "Password change request sent to HR for approval.",
-      requestId: request._id,
+      message: "Password changed successfully.",
     });
   } catch (error) {
-    console.error("Password Change Request Error:", error);
+    console.error("Employee Password Change Error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Failed to submit password change request",
+      message: "Failed to change password.",
     });
   }
 };

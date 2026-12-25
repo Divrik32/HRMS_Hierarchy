@@ -1139,7 +1139,7 @@ console.log("Document URL:", documentUrl);
             </h2>
 
             <p className="text-sm text-slate-500">
-              Your password will change only after HR approval.
+              Update your account password.
             </p>
           </div>
         </div>
@@ -1270,7 +1270,7 @@ console.log("Document URL:", documentUrl);
             >
               {changingPassword
                 ? "Submitting..."
-                : "Submit Password Request"}
+                : "Change Password"}
             </button>
           </div>
         </form>

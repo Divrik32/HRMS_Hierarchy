@@ -16,6 +16,7 @@ import {
   getAllCompanyEmployeeLeavesForSuperAdmin,
   getMyLeaveBalance,
   getCompanyCurrentYearLeaveSummary,
+  getAllEmployeeLeaveBalances,
 } from "../controllers/leaveController.js";
 
 import employeeAuth from "../middleware/employeeAuth.js";
@@ -260,11 +261,8 @@ router.get(
   getAllCompanyEmployeeLeavesForSuperAdmin
 );
 
-router.get(
-  "/all-employee-leaves",
-  employeeAuth,
-  getAllEmployeeLeaves
-);
+router.get("/all-employee-leaves", employeeAuth, getAllEmployeeLeaves);
+router.get("/all-employee-leave-balances", employeeAuth, getAllEmployeeLeaveBalances);
 
 // =====================================================
 // EMPLOYEE — CURRENT YEAR LEAVE SUMMARY

@@ -1844,6 +1844,65 @@ export const getAllEmployeeLeaves = async (req, res) => {
   }
 };
 
+export const getAllEmployeeLeaveBalances = async (req, res) => {
+  try {
+    const companyId = req.user?.companyId;
+
+    if (!companyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Company ID is required.",
+      });
+    }
+
+    // Get all employees of the company
+    const employees = await Employee.find({
+      companyId,
+    })
+      .select("name empId email roleId departmentId")
+      .populate("roleId", "roleName")
+      .populate("departmentId", "departmentName")
+      .sort({ name: 1 });
+
+    const employeeIds = employees.map(
+      (employee) => employee._id
+    );
+
+    // Get all employee leave balances
+    const balances = await LeaveBalance.find({
+      companyId,
+      employeeId: { $in: employeeIds },
+    }).lean();
+
+    const balanceMap = new Map(
+      balances.map((balance) => [
+        balance.employeeId.toString(),
+        balance,
+      ])
+    );
+
+    const result = employees.map((employee) => ({
+      employee,
+      leaveBalance:
+        balanceMap.get(employee._id.toString()) || null,
+    }));
+
+    return res.status(200).json({
+      success: true,
+      count: result.length,
+      employees: result,
+    });
+  } catch (error) {
+    console.error("Get All Employee Leave Balances Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch employee leave balances.",
+      error: error.message,
+    });
+  }
+};
+
 export const getAllCompanyEmployeeLeavesForSuperAdmin = async (
   req,
   res

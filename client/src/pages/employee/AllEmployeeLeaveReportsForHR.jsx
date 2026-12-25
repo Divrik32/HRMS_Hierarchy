@@ -33,19 +33,17 @@ const SHORT_TYPE = {
   "Unpaid Leave": "Unpaid",
 };
 
+const TYPE_KEY = {
+  "Casual Leave": "casual",
+  "Sick Leave": "sick",
+  "Paid Leave": "paid",
+  "Comp-Off": "compOff",
+  "Unpaid Leave": "unpaid",
+};
+
 const MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
 
 const toNumber = (value) => {
@@ -58,48 +56,32 @@ const formatDays = (days) => {
   return Number.isInteger(value) ? value : value.toFixed(1);
 };
 
-const formatDate = (date) => {
+const formatWith = (date, options, method = "toLocaleDateString") => {
   if (!date) return "N/A";
-
   const parsed = new Date(date);
   if (Number.isNaN(parsed.getTime())) return "N/A";
-
-  return parsed.toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+  return parsed[method]("en-IN", options);
 };
 
-const formatDateTime = (date) => {
-  if (!date) return "N/A";
+const DATE_OPTIONS = { day: "2-digit", month: "short", year: "numeric" };
 
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return "N/A";
+const formatDate = (date) => formatWith(date, DATE_OPTIONS);
 
-  return parsed.toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
+const formatDateTime = (date) =>
+  formatWith(
+    date,
+    { ...DATE_OPTIONS, hour: "2-digit", minute: "2-digit" },
+    "toLocaleString"
+  );
 
 // Leave dates are stored at UTC midnight.
-const formatLeaveDate = (date, withYear = true) => {
-  if (!date) return "N/A";
-
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return "N/A";
-
-  return parsed.toLocaleDateString("en-IN", {
+const formatLeaveDate = (date, withYear = true) =>
+  formatWith(date, {
     day: "2-digit",
     month: "short",
     ...(withYear ? { year: "numeric" } : {}),
     timeZone: "UTC",
   });
-};
 
 const getInitials = (name = "") =>
   name
@@ -122,10 +104,8 @@ const getTodayDate = () =>
 const getDateKey = (date) => {
   if (!date) return "";
   if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
-
   const parsed = new Date(date);
   if (Number.isNaN(parsed.getTime())) return "";
-
   return parsed.toISOString().slice(0, 10);
 };
 
@@ -154,9 +134,7 @@ const getEmployeeMongoId = (employee) => {
 
 const getLeaveDates = (leave) =>
   Array.isArray(leave?.leaveDates)
-    ? [...leave.leaveDates].sort(
-        (a, b) => new Date(a.date) - new Date(b.date)
-      )
+    ? [...leave.leaveDates].sort((a, b) => new Date(a.date) - new Date(b.date))
     : [];
 
 const getStartDate = (leave) => getLeaveDates(leave)[0]?.date || null;
@@ -172,17 +150,11 @@ const getLeaveBreakdown = (leave) => {
   const items = [];
 
   if (paidDays > 0) {
-    items.push({
-      leaveType: leave?.leaveType || "Paid Leave",
-      days: paidDays,
-    });
+    items.push({ leaveType: leave?.leaveType || "Paid Leave", days: paidDays });
   }
 
   if (unpaidDays > 0) {
-    items.push({
-      leaveType: "Unpaid Leave",
-      days: unpaidDays,
-    });
+    items.push({ leaveType: "Unpaid Leave", days: unpaidDays });
   }
 
   if (!items.length && toNumber(leave?.totalDays) > 0) {
@@ -224,10 +196,7 @@ const getListLabel = (leave) => {
   const unpaidDays = toNumber(leave?.unpaidDays);
   const short = SHORT_TYPE[leave?.leaveType] || "Paid";
 
-  if (paidDays > 0 && unpaidDays > 0) {
-    return `${short} + Unpaid leave`;
-  }
-
+  if (paidDays > 0 && unpaidDays > 0) return `${short} + Unpaid leave`;
   if (unpaidDays > 0) return "Unpaid leave";
 
   return `${short} leave`;
@@ -237,14 +206,227 @@ const getRangeLabel = (leave) => {
   const start = formatLeaveDate(getStartDate(leave), false);
   const end = formatLeaveDate(getEndDate(leave), false);
   const days = toNumber(leave?.totalDays);
-
   const dayText = `${formatDays(days)} ${days === 1 ? "day" : "days"}`;
 
-  if (start === "N/A") return `${dayText}`;
+  if (start === "N/A") return dayText;
 
   return start === end
     ? `${start} (${dayText})`
     : `${start} to ${end} (${dayText})`;
+};
+
+/* =====================================================
+   EMPLOYEE SUMMARY (TABLE + EXPORT)
+===================================================== */
+
+const HEADERS = [
+  "Emp ID", "Employee Name", "Department",
+  "Casual Used", "Casual Balance", "Sick Used", "Sick Balance",
+  "Paid Used", "Paid Balance", "Compo-off Used", "Compo-off Balance",
+  "Unpaid Used", "Applied Leaves", "Approved Leaves", "Rejected Leaves",
+  "Total Leaves", "Leave Balance",
+];
+
+// Counts one employee's leave days inside the selected period.
+// Mixed requests: paid days are used first, the rest are unpaid.
+const getUsage = (leaves, view, dateWindow) => {
+  const t = {
+    casual: 0, sick: 0, paid: 0, compOff: 0, unpaid: 0,
+    applied: 0, approved: 0, rejected: 0,
+  };
+
+  leaves.forEach((leave) => {
+    const type = TYPE_KEY[leave.leaveType] || "paid";
+    let paidLeft = toNumber(leave.leaveDays);
+    let unpaidLeft = toNumber(leave.unpaidDays);
+
+    if (!paidLeft && !unpaidLeft) {
+      if (type === "unpaid") unpaidLeft = toNumber(leave.totalDays);
+      else paidLeft = toNumber(leave.totalDays);
+    }
+
+    const dates = getLeaveDates(leave);
+    const list = dates.length
+      ? dates.map((d) => ({
+          key: getDateKey(d.date),
+          days: d.dayType === HALF ? 0.5 : 1,
+        }))
+      : [{ key: "", days: toNumber(leave.totalDays) }];
+
+    list.forEach(({ key, days }) => {
+      const paid = Math.min(days, paidLeft);
+      const unpaid = Math.min(days - paid, unpaidLeft);
+      paidLeft -= paid;
+      unpaidLeft -= unpaid;
+
+      const inPeriod =
+        view === "all" ||
+        (dateWindow && key >= dateWindow.from && key <= dateWindow.to);
+      if (!inPeriod) return;
+
+      t.applied += days;
+      if (leave.status === "Rejected") t.rejected += days;
+
+      if (leave.status === "Approved") {
+        t.approved += days;
+        t[type] += paid;
+        t.unpaid += unpaid;
+      }
+    });
+  });
+
+  return t;
+};
+
+// CSV cell that Excel reads safely (no formulas from typed text)
+const toCsvCell = (value) => {
+  let text = String(value ?? "");
+  if (typeof value === "string" && text.length > 1 && /^[=+\-@]/.test(text)) {
+    text = `'${text}`;
+  }
+  return `"${text.replace(/"/g, '""')}"`;
+};
+
+const EmployeeSummaryTable = ({ requests, view, dateWindow, peopleIds }) => {
+  const [employees, setEmployees] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  // Reload balances whenever requests reload (approve, reject, refresh)
+  useEffect(() => {
+    api
+      .get(`${LEAVE_API}/all-employee-leave-balances`)
+      .then((res) => setEmployees(res.data?.employees || []))
+      .catch((error) =>
+        toast.error(
+          error.response?.data?.message || "Unable to load leave balances."
+        )
+      )
+      .finally(() => setLoading(false));
+  }, [requests]);
+
+  const rows = employees
+    .filter(
+      ({ employee }) =>
+        !peopleIds.length || peopleIds.includes(employee._id)
+    )
+    .map(({ employee, leaveBalance: b }) => {
+      const t = getUsage(
+        requests.filter(
+          (r) => getEmployeeMongoId(r.employeeId) === employee._id
+        ),
+        view,
+        dateWindow
+      );
+      const bal = (value) => (b ? toNumber(value) : "-");
+
+      return {
+        id: employee._id,
+        cells: [
+          employee.empId || "-",
+          employee.name || "-",
+          employee.departmentId?.departmentName || "-",
+          t.casual, bal(b?.casualLeave),
+          t.sick, bal(b?.sickLeave),
+          t.paid, bal(b?.paidLeave),
+          t.compOff, bal(b?.compOff),
+          t.unpaid, t.applied, t.approved, t.rejected, t.approved,
+          b
+            ? toNumber(b.casualLeave) + toNumber(b.sickLeave) +
+              toNumber(b.paidLeave) + toNumber(b.compOff)
+            : "-",
+        ],
+      };
+    });
+
+  const period =
+    view === "all"
+      ? "All dates"
+      : dateWindow
+        ? `${dateWindow.from} to ${dateWindow.to}`
+        : "No period selected";
+
+  const exportExcel = () => {
+    const csv = [HEADERS, ...rows.map((row) => row.cells)]
+      .map((line) => line.map(toCsvCell).join(","))
+      .join("\r\n");
+    const url = URL.createObjectURL(
+      new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" })
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Leave_Summary_${period.replace(/ /g, "_")}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  return (
+    <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">
+            Employee leave summary
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            {period}. Balances are current.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={exportExcel}
+          disabled={!rows.length}
+          className="rounded-lg bg-green-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-green-800 disabled:opacity-50"
+        >
+          Export Excel
+        </button>
+      </div>
+
+      {loading ? (
+        <p className="py-8 text-center text-sm text-slate-500">
+          Loading leave balances...
+        </p>
+      ) : !rows.length ? (
+        <p className="py-8 text-center text-sm text-slate-500">
+          No employees to show.
+        </p>
+      ) : (
+        <div className="max-h-[480px] overflow-auto">
+          <table className="w-full border-collapse whitespace-nowrap text-sm">
+            <thead>
+              <tr>
+                {HEADERS.map((header) => (
+                  <th
+                    key={header}
+                    className="sticky top-0 border border-slate-200 bg-[#2d7a9c] px-3 py-2 text-center font-semibold text-white"
+                  >
+                    {header}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id} className="hover:bg-sky-50">
+                  {row.cells.map((value, index) => (
+                    <td
+                      key={HEADERS[index]}
+                      className={`border border-slate-200 px-3 py-2 ${
+                        index > 2 ? "text-right tabular-nums" : ""
+                      }`}
+                    >
+                      {value}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 };
 
 /* =====================================================
@@ -305,7 +487,6 @@ const LeaveTypeBreakdown = ({ leave }) => {
           <span className="text-sm font-medium text-slate-700">
             {item.leaveType}
           </span>
-
           <span
             className={`shrink-0 rounded-lg px-3 py-1 text-sm font-bold ${
               item.leaveType === "Unpaid Leave"
@@ -313,8 +494,7 @@ const LeaveTypeBreakdown = ({ leave }) => {
                 : "bg-blue-50 text-blue-700"
             }`}
           >
-            {formatDays(item.days)}{" "}
-            {Number(item.days) === 1 ? "Day" : "Days"}
+            {formatDays(item.days)} {Number(item.days) === 1 ? "Day" : "Days"}
           </span>
         </div>
       ))}
@@ -349,7 +529,6 @@ const DailyLeaveBreakdown = ({ leave }) => {
               ) : (
                 <Sun size={16} className="text-blue-600" />
               )}
-
               <span className="text-sm font-medium text-slate-700">
                 {formatLeaveDate(item.date)}
               </span>
@@ -365,7 +544,6 @@ const DailyLeaveBreakdown = ({ leave }) => {
               >
                 {item.dayType || FULL}
               </span>
-
               <p className="mt-1 text-xs text-slate-500">
                 {isHalfDay ? "0.5 Day" : "1 Day"}
               </p>
@@ -398,13 +576,21 @@ const LeaveDetailsModal = ({
 
   useEffect(() => {
     if (panel) {
-      bottomRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "end",
-      });
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [panel]);
+
   const API_ORIGIN = api.defaults.baseURL.replace(/\/api\/?$/, "");
+
+  const history = Array.isArray(leave.rejectionHistory)
+    ? leave.rejectionHistory
+    : [];
+  const rejectionItems = history.length
+    ? history
+    : leave.rejectionReason
+      ? [{ reason: leave.rejectionReason, rejectedAt: leave.rejectedAt }]
+      : [];
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
@@ -415,14 +601,9 @@ const LeaveDetailsModal = ({
       <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4">
           <div>
-            <h2 className="text-lg font-bold text-slate-800">
-              Leave Details
-            </h2>
-            <p className="text-xs text-slate-500">
-              Application information
-            </p>
+            <h2 className="text-lg font-bold text-slate-800">Leave Details</h2>
+            <p className="text-xs text-slate-500">Application information</p>
           </div>
-
           <button
             type="button"
             onClick={onClose}
@@ -442,23 +623,18 @@ const LeaveDetailsModal = ({
                 Employee Information
               </h3>
             </div>
-
             <p className="mt-3 font-semibold text-slate-800">
               {employee.name || "Unknown Employee"}
             </p>
-
             <p className="mt-1 text-xs text-slate-600">
               Employee ID: {employee.empId || "N/A"}
             </p>
-
             <p className="mt-1 text-xs text-slate-600">
               Email: {employee.email || "N/A"}
             </p>
-
             <p className="mt-1 text-xs text-slate-600">
               Department: {employee.departmentId?.departmentName || "N/A"}
             </p>
-
             <p className="mt-1 text-xs text-slate-600">
               Role: {employee.roleId?.roleName || "N/A"}
             </p>
@@ -468,16 +644,13 @@ const LeaveDetailsModal = ({
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs text-slate-500">Leave Category</p>
-
               <h3 className="mt-1 text-lg font-bold text-slate-800">
                 {getLeaveCategory(leave)}
               </h3>
-
               <p className="mt-1 text-sm text-slate-500">
                 {renderLeaveTitle(leave)}
               </p>
             </div>
-
             <LeaveStatusBadge status={leave.status} />
           </div>
 
@@ -489,21 +662,18 @@ const LeaveDetailsModal = ({
                 {formatLeaveDate(getStartDate(leave))}
               </p>
             </div>
-
             <div className="rounded-xl bg-slate-50 p-3">
               <p className="text-xs text-slate-500">End Date</p>
               <p className="mt-1 font-semibold text-slate-800">
                 {formatLeaveDate(getEndDate(leave))}
               </p>
             </div>
-
             <div className="rounded-xl bg-blue-50 p-3">
               <p className="text-xs text-blue-600">Total Leave Days</p>
               <p className="mt-1 text-xl font-bold text-blue-800">
                 {formatDays(leave.totalDays)}
               </p>
             </div>
-
             <div className="rounded-xl bg-slate-50 p-3">
               <p className="text-xs text-slate-500">Applied On</p>
               <p className="mt-1 font-semibold text-slate-800">
@@ -520,14 +690,11 @@ const LeaveDetailsModal = ({
                 Leave Type Allocation
               </h3>
             </div>
-
             <LeaveTypeBreakdown leave={leave} />
-
             <div className="mt-3 flex items-center justify-between rounded-lg bg-blue-50 px-3 py-3">
               <span className="text-sm font-semibold text-blue-800">
                 Total Allocated
               </span>
-
               <span className="text-sm font-bold text-blue-800">
                 {formatDays(
                   getLeaveBreakdown(leave).reduce(
@@ -548,16 +715,13 @@ const LeaveDetailsModal = ({
                 Daily Breakdown
               </h3>
             </div>
-
             <DailyLeaveBreakdown leave={leave} />
-
             {getLeaveDates(leave).length > 0 && (
               <div className="mt-3 flex flex-wrap gap-3 text-xs">
                 <span className="inline-flex items-center gap-1.5 text-blue-700">
                   <Sun size={14} />
                   Full Day
                 </span>
-
                 <span className="inline-flex items-center gap-1.5 text-amber-700">
                   <Moon size={14} />
                   Half Day
@@ -568,65 +732,55 @@ const LeaveDetailsModal = ({
 
           {/* Reason */}
           <div>
-            <p className="mb-2 text-sm font-semibold text-slate-700">
-              Reason
-            </p>
-
+            <p className="mb-2 text-sm font-semibold text-slate-700">Reason</p>
             <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm leading-relaxed text-slate-600">
               {leave.reason || "No reason provided."}
             </div>
           </div>
 
-{/* Uploaded Documents */}
-{Array.isArray(leave.documents) && leave.documents.length > 0 && (
-  <div>
-    <div className="mb-3 flex items-center gap-2">
-      <FileText size={17} className="text-slate-600" />
-      <p className="text-sm font-semibold text-slate-800">
-        Uploaded Documents
-      </p>
-      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
-        {leave.documents.length}
-      </span>
-    </div>
+          {/* Uploaded documents */}
+          {Array.isArray(leave.documents) && leave.documents.length > 0 && (
+            <div>
+              <div className="mb-3 flex items-center gap-2">
+                <FileText size={17} className="text-slate-600" />
+                <p className="text-sm font-semibold text-slate-800">
+                  Uploaded Documents
+                </p>
+                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
+                  {leave.documents.length}
+                </span>
+              </div>
 
-    <div className="space-y-2">
-      {leave.documents.map((doc, index) => (
-        <div
-          key={`${doc.fileUrl}-${index}`}
-          className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3"
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <FileText
-              size={20}
-              className="shrink-0 text-blue-600"
-            />
-
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-slate-800">
-                {doc.fileName || `Document ${index + 1}`}
-              </p>
-
-              <p className="text-xs text-slate-500">
-                {doc.fileType || "File"}
-              </p>
+              <div className="space-y-2">
+                {leave.documents.map((doc, index) => (
+                  <div
+                    key={`${doc.fileUrl}-${index}`}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <FileText size={20} className="shrink-0 text-blue-600" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-slate-800">
+                          {doc.fileName || `Document ${index + 1}`}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {doc.fileType || "File"}
+                        </p>
+                      </div>
+                    </div>
+                    <a
+                      href={`${API_ORIGIN}${doc.fileUrl}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
+                    >
+                      View
+                    </a>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-
-<a
-  href={`${API_ORIGIN}${doc.fileUrl}`}
-  target="_blank"
-  rel="noopener noreferrer"
-  className="shrink-0 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
->
-  View
-</a>
-        </div>
-      ))}
-    </div>
-  </div>
-)}
-
+          )}
 
           {/* Approved information */}
           {leave.approvedAt && (
@@ -634,87 +788,63 @@ const LeaveDetailsModal = ({
               <p className="text-sm font-semibold text-green-800">
                 Approved On
               </p>
-
               <p className="mt-1 text-sm text-green-700">
                 {formatDateTime(leave.approvedAt)}
               </p>
             </div>
           )}
 
-
-{/* Rejection History */}
-{(() => {
-  const history = Array.isArray(leave.rejectionHistory)
-    ? leave.rejectionHistory
-    : [];
-
-  const rejectionItems = history.length
-    ? history
-    : leave.rejectionReason
-      ? [{
-          reason: leave.rejectionReason,
-          rejectedAt: leave.rejectedAt,
-        }]
-      : [];
-
-  if (!rejectionItems.length) return null;
-
-  return (
-    <div>
-      <div className="mb-3 flex items-center justify-between">
-        <p className="text-sm font-semibold text-red-700">
-          Rejection History
-        </p>
-
-        <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">
-          {rejectionItems.length}{" "}
-          {rejectionItems.length === 1 ? "Rejection" : "Rejections"}
-        </span>
-      </div>
-
-      <div className="space-y-3">
-        {rejectionItems.map((item, index) => {
-          const rejectionReason =
-            typeof item === "string"
-              ? item
-              : item.reason ||
-                item.rejectionReason ||
-                item.message ||
-                "No rejection reason provided.";
-
-          const rejectedAt =
-            typeof item === "object"
-              ? item.rejectedAt || item.createdAt
-              : null;
-
-          return (
-            <div
-              key={item._id || index}
-              className="rounded-xl border border-red-200 bg-red-50 p-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-bold text-red-800">
-                  Rejection #{index + 1}
+          {/* Rejection history */}
+          {rejectionItems.length > 0 && (
+            <div>
+              <div className="mb-3 flex items-center justify-between">
+                <p className="text-sm font-semibold text-red-700">
+                  Rejection History
                 </p>
-
-                {rejectedAt && (
-                  <p className="text-xs text-red-600">
-                    {formatDateTime(rejectedAt)}
-                  </p>
-                )}
+                <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">
+                  {rejectionItems.length}{" "}
+                  {rejectionItems.length === 1 ? "Rejection" : "Rejections"}
+                </span>
               </div>
 
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-red-700">
-                {rejectionReason}
-              </p>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-})()}
+              <div className="space-y-3">
+                {rejectionItems.map((item, index) => {
+                  const reason =
+                    typeof item === "string"
+                      ? item
+                      : item.reason ||
+                        item.rejectionReason ||
+                        item.message ||
+                        "No rejection reason provided.";
+                  const rejectedAt =
+                    typeof item === "object"
+                      ? item.rejectedAt || item.createdAt
+                      : null;
 
+                  return (
+                    <div
+                      key={item._id || index}
+                      className="rounded-xl border border-red-200 bg-red-50 p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-red-800">
+                          Rejection #{index + 1}
+                        </p>
+                        {rejectedAt && (
+                          <p className="text-xs text-red-600">
+                            {formatDateTime(rejectedAt)}
+                          </p>
+                        )}
+                      </div>
+                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-red-700">
+                        {reason}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Pending actions */}
           {isPending && (
@@ -723,7 +853,6 @@ const LeaveDetailsModal = ({
                 <p className="text-sm font-semibold text-amber-800">
                   Awaiting Approval
                 </p>
-
                 <p className="mt-1 text-xs leading-relaxed text-amber-700">
                   This employee's leave application is awaiting your decision.
                 </p>
@@ -739,7 +868,6 @@ const LeaveDetailsModal = ({
                     <CheckCircle2 size={17} />
                     Approve
                   </button>
-
                   <button
                     type="button"
                     onClick={() => setPanel("reject")}
@@ -757,19 +885,15 @@ const LeaveDetailsModal = ({
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-indigo-600">
                       <CheckCircle2 size={22} />
                     </div>
-
                     <div>
                       <h3 className="text-sm font-bold text-indigo-900">
                         Are you sure you want to approve?
                       </h3>
-
                       <p className="mt-1 text-xs leading-relaxed text-indigo-800">
                         You are approving{" "}
                         <strong>{employee.name || "this employee"}</strong>'s{" "}
                         <strong>{renderLeaveTitle(leave)}</strong> request for{" "}
-                        <strong>
-                          {formatDays(leave.totalDays)} day(s)
-                        </strong>.
+                        <strong>{formatDays(leave.totalDays)} day(s)</strong>.
                       </p>
                     </div>
                   </div>
@@ -783,7 +907,6 @@ const LeaveDetailsModal = ({
                     >
                       Cancel
                     </button>
-
                     <button
                       type="button"
                       disabled={actionLoading}
@@ -802,12 +925,10 @@ const LeaveDetailsModal = ({
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-red-500">
                       <AlertCircle size={22} />
                     </div>
-
                     <div>
                       <h3 className="text-sm font-bold text-red-800">
                         Reject this leave request
                       </h3>
-
                       <p className="mt-1 text-xs leading-relaxed text-red-700">
                         Tell {employee.name || "the employee"} why this request
                         is being rejected.
@@ -819,10 +940,8 @@ const LeaveDetailsModal = ({
                     htmlFor="rejectReason"
                     className="mb-2 mt-4 block text-sm font-semibold text-slate-700"
                   >
-                    Reason for rejection{" "}
-                    <span className="text-rose-500">*</span>
+                    Reason for rejection <span className="text-rose-500">*</span>
                   </label>
-
                   <textarea
                     id="rejectReason"
                     value={rejectReason}
@@ -834,7 +953,6 @@ const LeaveDetailsModal = ({
                     placeholder="Write the reason for rejecting this request..."
                     className="w-full resize-y rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none focus:border-red-400 focus:ring-2 focus:ring-red-100 disabled:opacity-60"
                   />
-
                   <p className="mt-1 text-right text-xs text-slate-400">
                     {rejectReason.length}/500
                   </p>
@@ -851,7 +969,6 @@ const LeaveDetailsModal = ({
                     >
                       Cancel
                     </button>
-
                     <button
                       type="button"
                       onClick={onReject}
@@ -891,23 +1008,17 @@ const YearlyLeaveSummary = ({ summary, loading }) => {
     ...item,
     used: toNumber(summary?.[item.key]),
   }));
-
   const maxValue = Math.max(1, ...values.map((item) => item.used));
 
   return (
     <div className="min-w-0 self-start rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-      <div className="mb-4 flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">
-            Days used this year
-          </h2>
-
-          {summary?.year && (
-            <p className="mt-1 text-xs text-slate-500">
-              Year: {summary.year}
-            </p>
-          )}
-        </div>
+      <div className="mb-4">
+        <h2 className="text-base font-bold text-slate-900">
+          Days used this year
+        </h2>
+        {summary?.year && (
+          <p className="mt-1 text-xs text-slate-500">Year: {summary.year}</p>
+        )}
       </div>
 
       {loading ? (
@@ -924,35 +1035,30 @@ const YearlyLeaveSummary = ({ summary, loading }) => {
             <p className="text-xs font-medium text-indigo-600">
               Total approved leave days
             </p>
-
             <p className="mt-1 text-2xl font-bold text-indigo-800">
               {formatDays(summary?.totalLeaveDays)}
             </p>
           </div>
 
           <div className="space-y-4">
-            {values.map((item) => {
-              const pct = Math.round((item.used / maxValue) * 100);
-
-              return (
-                <div key={item.key} className="flex items-center gap-3">
-                  <span className="w-16 shrink-0 text-sm text-slate-700">
-                    {item.label}
-                  </span>
-
-                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className="h-full rounded-full bg-indigo-600 transition-all"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-
-                  <span className="w-12 shrink-0 text-right text-xs tabular-nums text-slate-500">
-                    {formatDays(item.used)}
-                  </span>
+            {values.map((item) => (
+              <div key={item.key} className="flex items-center gap-3">
+                <span className="w-16 shrink-0 text-sm text-slate-700">
+                  {item.label}
+                </span>
+                <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-indigo-600 transition-all"
+                    style={{
+                      width: `${Math.round((item.used / maxValue) * 100)}%`,
+                    }}
+                  />
                 </div>
-              );
-            })}
+                <span className="w-12 shrink-0 text-right text-xs tabular-nums text-slate-500">
+                  {formatDays(item.used)}
+                </span>
+              </div>
+            ))}
           </div>
 
           <p className="mt-4 text-xs text-slate-500">
@@ -961,6 +1067,71 @@ const YearlyLeaveSummary = ({ summary, loading }) => {
           </p>
         </>
       )}
+    </div>
+  );
+};
+
+/* =====================================================
+   REQUEST LIST (Pending, Approved, Rejected)
+===================================================== */
+
+const STATUS_GROUPS = [
+  { status: "Pending", border: "border-amber-300", head: "bg-amber-100 text-amber-900" },
+  { status: "Approved", border: "border-green-200", head: "bg-green-50 text-green-800" },
+  { status: "Rejected", border: "border-red-200", head: "bg-red-50 text-red-800" },
+];
+
+const LeaveRow = ({ req, onOpen }) => {
+  const employee = req.employeeId || {};
+
+  return (
+    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">
+          {getInitials(employee.name)}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-slate-900">
+            {employee.name || "Unknown Employee"}
+          </p>
+          <p className="truncate text-xs text-slate-500">
+            {getListLabel(req)}, {getRangeLabel(req)}
+          </p>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => onOpen(req)}
+        title="View Leave Details"
+        aria-label={`View ${employee.name || "employee"}'s leave details`}
+        className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600"
+      >
+        <Eye size={17} />
+      </button>
+
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {(req.status || "Pending") === "Pending" ? (
+          <>
+            <button
+              type="button"
+              onClick={() => onOpen(req, "approve")}
+              className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700"
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpen(req, "reject")}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
+            >
+              Reject
+            </button>
+          </>
+        ) : (
+          <LeaveStatusBadge status={req.status} />
+        )}
+      </div>
     </div>
   );
 };
@@ -978,6 +1149,8 @@ const VIEW_TABS = [
 
 const filterInputClass =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#2d7a9c] focus:ring-2 focus:ring-sky-100";
+
+const labelClass = "mb-1.5 block text-xs font-semibold text-slate-600";
 
 const AllEmployeeLeaveReportsForHR = () => {
   const today = getTodayDate();
@@ -999,9 +1172,7 @@ const AllEmployeeLeaveReportsForHR = () => {
   const [selectedDate, setSelectedDate] = useState(today);
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
-  const [selectedMonth, setSelectedMonth] = useState(
-    String(Number(today.slice(5, 7))).padStart(2, "0")
-  );
+  const [selectedMonth, setSelectedMonth] = useState(today.slice(5, 7));
   const [selectedYear, setSelectedYear] = useState(String(currentYear));
   const [selectedPeopleIds, setSelectedPeopleIds] = useState([]);
 
@@ -1034,15 +1205,12 @@ const AllEmployeeLeaveReportsForHR = () => {
     if (leaveView === "single") {
       return selectedDate ? { from: selectedDate, to: selectedDate } : null;
     }
-
     if (leaveView === "range") {
       return startDate && endDate ? { from: startDate, to: endDate } : null;
     }
-
     if (leaveView === "monthly") {
       return getMonthRange(selectedMonth, selectedYear);
     }
-
     return null;
   }, [leaveView, selectedDate, startDate, endDate, selectedMonth, selectedYear]);
 
@@ -1073,7 +1241,7 @@ const AllEmployeeLeaveReportsForHR = () => {
     setSelectedDate(today);
     setStartDate(today);
     setEndDate(today);
-    setSelectedMonth(String(Number(today.slice(5, 7))).padStart(2, "0"));
+    setSelectedMonth(today.slice(5, 7));
     setSelectedYear(String(currentYear));
   };
 
@@ -1082,22 +1250,15 @@ const AllEmployeeLeaveReportsForHR = () => {
     try {
       if (showLoader) setLoading(true);
 
-      const response = await api.get(
-        `${LEAVE_API}/all-employee-leaves`
-      );
+      const response = await api.get(`${LEAVE_API}/all-employee-leaves`);
 
-      if (response.data?.success) {
-        setRequests(
-          Array.isArray(response.data.requests)
-            ? response.data.requests
-            : []
-        );
-      } else {
-        setRequests([]);
-      }
+      setRequests(
+        response.data?.success && Array.isArray(response.data.requests)
+          ? response.data.requests
+          : []
+      );
     } catch (error) {
       console.error("Fetch employee leaves error:", error);
-
       toast.error(
         error.response?.data?.message ||
           "Unable to load employee leave requests."
@@ -1116,14 +1277,11 @@ const AllEmployeeLeaveReportsForHR = () => {
         `${LEAVE_API}/employee/current-year-summary`
       );
 
-      if (response.data?.success) {
-        setSummary(response.data.data || null);
-      } else {
-        setSummary(null);
-      }
+      setSummary(
+        response.data?.success ? response.data.data || null : null
+      );
     } catch (error) {
       console.error("Fetch leave summary error:", error);
-
       toast.error(
         error.response?.data?.message ||
           "Unable to load yearly leave summary."
@@ -1144,99 +1302,63 @@ const AllEmployeeLeaveReportsForHR = () => {
     setRejectReason("");
   };
 
-  const closeDetails = () => {
-    if (actionLoading) return;
-
+  const resetModal = () => {
     setSelectedId(null);
     setPanel(null);
     setRejectReason("");
   };
 
-  // Approve API
-  const handleApprove = async () => {
+  const closeDetails = () => {
+    if (!actionLoading) resetModal();
+  };
+
+  // Shared by approve and reject
+  const submitDecision = async (action, body, successText, failText) => {
     if (!selectedLeave || actionLoading) return;
 
     try {
       setActionLoading(true);
 
       const response = await api.patch(
-        `${LEAVE_API}/${selectedLeave._id}/approve`
+        `${LEAVE_API}/${selectedLeave._id}/${action}`,
+        body
       );
 
       if (!response.data?.success) {
-        throw new Error(
-          response.data?.message || "Unable to approve leave request."
-        );
+        throw new Error(response.data?.message || failText);
       }
 
-      toast.success(
-        response.data?.message || "Leave request approved."
-      );
+      toast.success(response.data?.message || successText);
+      resetModal();
 
-      setSelectedId(null);
-      setPanel(null);
-      setRejectReason("");
-
-      await Promise.all([
-        fetchLeaveRequests(),
-        fetchYearlySummary(),
-      ]);
+      await Promise.all([fetchLeaveRequests(), fetchYearlySummary()]);
     } catch (error) {
-      console.error("Approve leave error:", error);
-
+      console.error(`${action} leave error:`, error);
       toast.error(
-        error.response?.data?.message ||
-          error.message ||
-          "Unable to approve leave request."
+        error.response?.data?.message || error.message || failText
       );
     } finally {
       setActionLoading(false);
     }
   };
 
-  // Reject API
-  const handleReject = async () => {
-    if (!selectedLeave || !rejectReason.trim() || actionLoading) return;
+  const handleApprove = () =>
+    submitDecision(
+      "approve",
+      undefined,
+      "Leave request approved.",
+      "Unable to approve leave request."
+    );
 
-    try {
-      setActionLoading(true);
+  const handleReject = () => {
+    if (!rejectReason.trim()) return;
 
-      const response = await api.patch(
-        `${LEAVE_API}/${selectedLeave._id}/reject`,
-        {
-          rejectionReason: rejectReason.trim(),
-        }
-      );
-
-      if (!response.data?.success) {
-        throw new Error(
-          response.data?.message || "Unable to reject leave request."
-        );
-      }
-
-      toast.success(
-        response.data?.message || "Leave request rejected."
-      );
-
-      setSelectedId(null);
-      setPanel(null);
-      setRejectReason("");
-
-      await Promise.all([
-        fetchLeaveRequests(),
-        fetchYearlySummary(),
-      ]);
-    } catch (error) {
-      console.error("Reject leave error:", error);
-
-      toast.error(
-        error.response?.data?.message ||
-          error.message ||
-          "Unable to reject leave request."
-      );
-    } finally {
-      setActionLoading(false);
-    }
+    submitDecision(
+      "reject",
+      { rejectionReason: rejectReason.trim() },
+      "Leave request rejected.",
+      "Unable to reject leave request."
+    );
   };
 
   return (
@@ -1244,7 +1366,6 @@ const AllEmployeeLeaveReportsForHR = () => {
       {/* Banner */}
       <div className="rounded-2xl bg-[#2d7a9c] px-6 py-6 text-white">
         <h1 className="text-3xl font-bold leading-tight">Leaves</h1>
-
         <p className="mt-1 text-sm text-white/90">
           Requests, balances and who's away.
         </p>
@@ -1253,7 +1374,6 @@ const AllEmployeeLeaveReportsForHR = () => {
       {/* Filters */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="space-y-5">
-          {/* Tabs */}
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 sm:grid-cols-4">
             {VIEW_TABS.map((tab) => (
               <button
@@ -1271,13 +1391,9 @@ const AllEmployeeLeaveReportsForHR = () => {
             ))}
           </div>
 
-          {/* Single date */}
           {leaveView === "single" && (
             <div className="max-w-xs">
-              <label
-                htmlFor="leave-single-date"
-                className="mb-1.5 block text-xs font-semibold text-slate-600"
-              >
+              <label htmlFor="leave-single-date" className={labelClass}>
                 Select Date
               </label>
               <input
@@ -1290,14 +1406,10 @@ const AllEmployeeLeaveReportsForHR = () => {
             </div>
           )}
 
-          {/* Date range */}
           {leaveView === "range" && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label
-                  htmlFor="leave-start-date"
-                  className="mb-1.5 block text-xs font-semibold text-slate-600"
-                >
+                <label htmlFor="leave-start-date" className={labelClass}>
                   Start Date
                 </label>
                 <input
@@ -1309,12 +1421,8 @@ const AllEmployeeLeaveReportsForHR = () => {
                   className={filterInputClass}
                 />
               </div>
-
               <div>
-                <label
-                  htmlFor="leave-end-date"
-                  className="mb-1.5 block text-xs font-semibold text-slate-600"
-                >
+                <label htmlFor="leave-end-date" className={labelClass}>
                   End Date
                 </label>
                 <input
@@ -1329,14 +1437,10 @@ const AllEmployeeLeaveReportsForHR = () => {
             </div>
           )}
 
-          {/* Monthly */}
           {leaveView === "monthly" && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label
-                  htmlFor="leave-month"
-                  className="mb-1.5 block text-xs font-semibold text-slate-600"
-                >
+                <label htmlFor="leave-month" className={labelClass}>
                   Select Month
                 </label>
                 <select
@@ -1355,12 +1459,8 @@ const AllEmployeeLeaveReportsForHR = () => {
                   ))}
                 </select>
               </div>
-
               <div>
-                <label
-                  htmlFor="leave-year"
-                  className="mb-1.5 block text-xs font-semibold text-slate-600"
-                >
+                <label htmlFor="leave-year" className={labelClass}>
                   Select Year
                 </label>
                 <input
@@ -1376,7 +1476,6 @@ const AllEmployeeLeaveReportsForHR = () => {
             </div>
           )}
 
-          {/* People */}
           <PeopleMultiSelect
             inputId="leave-people"
             people={peopleOptions}
@@ -1384,7 +1483,6 @@ const AllEmployeeLeaveReportsForHR = () => {
             onChange={setSelectedPeopleIds}
           />
 
-          {/* Result line */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
             <p>
               Showing{" "}
@@ -1396,7 +1494,6 @@ const AllEmployeeLeaveReportsForHR = () => {
                 ? " (all employees, all dates)"
                 : ""}
             </p>
-
             {hasActiveFilters && (
               <button
                 type="button"
@@ -1410,6 +1507,14 @@ const AllEmployeeLeaveReportsForHR = () => {
         </div>
       </div>
 
+      {/* Excel-style report */}
+      <EmployeeSummaryTable
+        requests={requests}
+        view={leaveView}
+        dateWindow={dateWindow}
+        peopleIds={selectedPeopleIds}
+      />
+
       <div className="grid min-w-0 gap-5 lg:grid-cols-[1.45fr_1fr]">
         {/* Leave requests */}
         <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -1417,7 +1522,6 @@ const AllEmployeeLeaveReportsForHR = () => {
             <h2 className="text-base font-bold text-slate-900">
               Leave requests
             </h2>
-
             <button
               type="button"
               onClick={() => fetchLeaveRequests(true)}
@@ -1425,10 +1529,7 @@ const AllEmployeeLeaveReportsForHR = () => {
               title="Refresh leave requests"
               className="rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
             >
-              <RefreshCw
-                size={16}
-                className={loading ? "animate-spin" : ""}
-              />
+              <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
             </button>
           </div>
 
@@ -1437,75 +1538,36 @@ const AllEmployeeLeaveReportsForHR = () => {
               <RefreshCw size={17} className="animate-spin" />
               Loading leave requests...
             </div>
-          ) : filteredRequests.length === 0 ? (
-            <p className="py-10 text-center text-sm text-slate-400">
-              {requests.length === 0
-                ? "No leave requests."
-                : "No leave requests match the selected filters."}
-            </p>
           ) : (
-            <div className="divide-y divide-slate-100">
-              {filteredRequests.map((req) => {
-                const employee = req.employeeId || {};
+            <div className="space-y-4">
+              {STATUS_GROUPS.map(({ status, border, head }) => {
+                const list = filteredRequests.filter(
+                  (req) => (req.status || "Pending") === status
+                );
 
                 return (
-                  <div
-                    key={req._id}
-                    className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-3"
+                  <section
+                    key={status}
+                    className={`overflow-hidden rounded-xl border ${border}`}
                   >
-                    {/* Employee */}
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">
-                        {getInitials(employee.name)}
-                      </span>
-
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                          {employee.name || "Unknown Employee"}
-                        </p>
-
-                        <p className="truncate text-xs text-slate-500">
-                          {getListLabel(req)}, {getRangeLabel(req)}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* View details */}
-                    <button
-                      type="button"
-                      onClick={() => openDetails(req)}
-                      title="View Leave Details"
-                      aria-label={`View ${employee.name || "employee"}'s leave details`}
-                      className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600"
+                    <h3
+                      className={`flex justify-between px-4 py-2.5 text-sm font-bold ${head}`}
                     >
-                      <Eye size={17} />
-                    </button>
+                      <span>{status}</span>
+                      <span>{list.length}</span>
+                    </h3>
 
-                    {/* Actions */}
-                    <div className="flex items-center justify-end gap-2">
-                      {req.status === "Pending" ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => openDetails(req, "approve")}
-                            className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700"
-                          >
-                            Approve
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openDetails(req, "reject")}
-                            className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
-                          >
-                            Reject
-                          </button>
-                        </>
-                      ) : (
-                        <LeaveStatusBadge status={req.status} />
+                    <div className="max-h-96 divide-y divide-slate-100 overflow-y-auto px-4">
+                      {!list.length && (
+                        <p className="py-4 text-center text-sm text-slate-400">
+                          No {status.toLowerCase()} requests.
+                        </p>
                       )}
+                      {list.map((req) => (
+                        <LeaveRow key={req._id} req={req} onOpen={openDetails} />
+                      ))}
                     </div>
-                  </div>
+                  </section>
                 );
               })}
             </div>
@@ -1513,10 +1575,7 @@ const AllEmployeeLeaveReportsForHR = () => {
         </div>
 
         {/* Yearly summary */}
-        <YearlyLeaveSummary
-          summary={summary}
-          loading={summaryLoading}
-        />
+        <YearlyLeaveSummary summary={summary} loading={summaryLoading} />
       </div>
 
       {/* Details popup */}
