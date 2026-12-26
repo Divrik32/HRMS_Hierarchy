@@ -1,4 +1,3 @@
-
 import express from "express";
 import {
   createRole,
@@ -8,13 +7,9 @@ import {
   getRootRoles,
   updateRole,
   deleteRole,
+  getEmployeesByRole,
 } from "../controllers/roleController.js";
-
-import {
-  getPendingCompOffRequests,
-  approveCompOffRequest,
-  rejectCompOffRequest,
-} from "../controllers/compOffController.js";
+import { getPendingCompOffRequests, approveCompOffRequest, rejectCompOffRequest } from "../controllers/compOffController.js";
 
 import { getAllEmployeeLeaves } from "../controllers/leaveController.js";
 
@@ -85,5 +80,7 @@ router.get(
   superAdminCompanyAuth,
   getAllEmployeeLeaves
 );
+
+router.get("/:roleId/employees", getEmployeesByRole);
 
 export default router;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import Tree from "react-d3-tree";
 import {
@@ -125,6 +125,73 @@ const [treeTranslate, setTreeTranslate] = useState({
 });
 
 const [treeZoom, setTreeZoom] = useState(1);
+const [hoveredRoleId, setHoveredRoleId] = useState(null);
+const [employeesByRole, setEmployeesByRole] = useState({});
+const [employeeLoadingRoleId, setEmployeeLoadingRoleId] = useState(null);
+
+const employeeCacheRef = useRef({});
+const employeeRequestsRef = useRef({});
+
+// Fetch employees when hovering over a role node.
+const handleRoleMouseEnter = async (roleId) => {
+  if (!roleId || roleId === "virtual-root") return;
+
+  setHoveredRoleId(roleId);
+
+  // Already fetched — use cached employees.
+  if (Object.prototype.hasOwnProperty.call(employeeCacheRef.current, roleId)) {
+    return;
+  }
+
+  // Prevent duplicate API requests for the same role.
+  if (employeeRequestsRef.current[roleId]) {
+    return employeeRequestsRef.current[roleId];
+  }
+
+  setEmployeeLoadingRoleId(roleId);
+
+  const request = api
+    .get(`/roles/${roleId}/employees`)
+    .then((response) => {
+      if (!response.data.success) {
+        throw new Error(
+          response.data.message || "Failed to load employees."
+        );
+      }
+
+      const employees = response.data.employees || [];
+
+      employeeCacheRef.current[roleId] = employees;
+
+      setEmployeesByRole((previous) => ({
+        ...previous,
+        [roleId]: employees,
+      }));
+    })
+    .catch((err) => {
+      console.error(
+        "Load Role Employees Error:",
+        err.response?.data || err.message
+      );
+
+      toast.error(
+        err.response?.data?.message ||
+          err.message ||
+          "Failed to load employees."
+      );
+    })
+    .finally(() => {
+      delete employeeRequestsRef.current[roleId];
+
+      setEmployeeLoadingRoleId((current) =>
+        current === roleId ? null : current
+      );
+    });
+
+  employeeRequestsRef.current[roleId] = request;
+
+  return request;
+};
 
   // Get ID from populated or unpopulated parentRoleId.
   const getParentId = (role) => {
@@ -163,8 +230,33 @@ const [treeZoom, setTreeZoom] = useState(1);
         );
       }
 
-      setRoles(allResponse.data.roles || []);
-      setRootRoles(rootResponse.data.roles || []);
+      const rolesWithEmployeeCounts = await Promise.all(
+  (allResponse.data.roles || []).map(async (role) => {
+    try {
+      const employeeResponse = await api.get(
+        `/roles/${role._id}/employees`
+      );
+
+      return {
+        ...role,
+        employeeCount: employeeResponse.data.count ?? 0,
+      };
+    } catch (error) {
+      console.error(
+        `Failed to load employee count for ${role.roleName}:`,
+        error.response?.data || error.message
+      );
+
+      return {
+        ...role,
+        employeeCount: null,
+      };
+    }
+  })
+);
+
+setRoles(rolesWithEmployeeCounts);
+setRootRoles(rootResponse.data.roles || []);
     } catch (err) {
       console.error(
         "Load Roles Error:",
@@ -685,7 +777,22 @@ const [treeZoom, setTreeZoom] = useState(1);
     const subtitleColor = isVirtualRoot ? "#cbd5e1" : "#64748b";
 
     return (
-      <g>
+      <g
+    onMouseEnter={(e) => {
+  if (!isVirtualRoot) {
+    // Move hovered node to the top rendering layer.
+    const nodeElement = e.currentTarget.closest(".rd3t-node");
+
+    if (nodeElement?.parentNode) {
+      nodeElement.parentNode.appendChild(nodeElement);
+    }
+
+    handleRoleMouseEnter(nodeDatum.roleId);
+  }
+}}
+    onMouseLeave={() => setHoveredRoleId(null)}
+    style={{ cursor: isVirtualRoot ? "default" : "pointer" }}
+  >
         <rect
           x="-88"
           y="-28"
@@ -754,6 +861,83 @@ const [treeZoom, setTreeZoom] = useState(1);
         {isSelected && !isVirtualRoot && (
           <circle cx="77" cy="-18" r="5" fill="#2563eb" />
         )}
+        {hoveredRoleId === nodeDatum.roleId && !isVirtualRoot && (
+  <foreignObject
+    x="95"
+    y="-45"
+    width="230"
+    height="190"
+    style={{ overflow: "visible" }}
+  >
+    <div
+      xmlns="http://www.w3.org/1999/xhtml"
+      style={{
+        width: "220px",
+        maxHeight: "180px",
+        overflowY: "auto",
+        background: "#ffffff",
+        border: "1px solid #cbd5e1",
+        borderRadius: "10px",
+        padding: "12px",
+        boxShadow: "0 8px 20px rgba(0,0,0,0.15)",
+        fontFamily: "Arial, sans-serif",
+        color: "#0f172a",
+      }}
+    >
+      <div
+        style={{
+          fontSize: "12px",
+          fontWeight: "700",
+          marginBottom: "9px",
+          borderBottom: "1px solid #e2e8f0",
+          paddingBottom: "7px",
+        }}
+      >
+        {nodeDatum.name} Employees
+      </div>
+
+      {employeeLoadingRoleId === nodeDatum.roleId ? (
+        <div style={{ fontSize: "11px", color: "#64748b" }}>
+          Loading employees...
+        </div>
+      ) : employeesByRole[nodeDatum.roleId]?.length > 0 ? (
+        employeesByRole[nodeDatum.roleId].map((employee) => (
+          <div
+            key={employee._id}
+            style={{
+              padding: "7px 0",
+              borderBottom: "1px solid #f1f5f9",
+            }}
+          >
+            <div style={{ fontSize: "12px", fontWeight: "600" }}>
+              {employee.name}
+            </div>
+
+            <div style={{ fontSize: "10px", color: "#64748b" }}>
+              ID: {employee.empId}
+            </div>
+
+            {employee.email && (
+              <div
+                style={{
+                  fontSize: "10px",
+                  color: "#64748b",
+                  wordBreak: "break-all",
+                }}
+              >
+                {employee.email}
+              </div>
+            )}
+          </div>
+        ))
+      ) : (
+        <div style={{ fontSize: "11px", color: "#64748b" }}>
+          No employees assigned to this role.
+        </div>
+      )}
+    </div>
+  </foreignObject>
+)}
       </g>
     );
   }}
@@ -898,7 +1082,7 @@ const [treeZoom, setTreeZoom] = useState(1);
                       Parent Role
                     </th>
                     <th className="px-5 py-4 text-xs font-semibold uppercase tracking-wider text-black-500">
-                      Direct Children
+                      Total Employees
                     </th>
                     <th className="px-5 py-4 text-xs font-semibold uppercase tracking-wider text-black-500">
                       Created
@@ -951,11 +1135,11 @@ const [treeZoom, setTreeZoom] = useState(1);
                         </td>
 
                         <td className="px-5 py-4">
-                          <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-black-700">
-                            <Users size={13} />
-                            {childCount}
-                          </span>
-                        </td>
+  <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-black-700">
+    <Users size={13} />
+    {role.employeeCount ?? "—"}
+  </span>
+</td>
 
                         <td className="whitespace-nowrap px-5 py-4 text-sm text-black-500">
                           {role.createdAt

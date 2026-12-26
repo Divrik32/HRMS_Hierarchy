@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import Role from "../models/Role.js";
 import Company from "../models/Company.js";
-
+import Employee from "../models/Employee.js";
 
 // Create Role
 export const createRole = async (req, res) => {
@@ -132,7 +132,6 @@ export const getCompanyRoles = async (req, res) => {
   }
 };
 
-
 // Get Single Role
 export const getRoleById = async (req, res) => {
   try {
@@ -247,7 +246,6 @@ export const getRootRoles = async (req, res) => {
     });
   }
 };
-
 
 // Update Role
 export const updateRole = async (req, res) => {
@@ -377,7 +375,6 @@ export const updateRole = async (req, res) => {
   }
 };
 
-
 // Delete Role
 export const deleteRole = async (req, res) => {
   try {
@@ -430,7 +427,6 @@ export const deleteRole = async (req, res) => {
   }
 };
 
-
 // Check Circular Hierarchy
 const checkCircularHierarchy = async (roleId, newParentRoleId) => {
   let currentRoleId = newParentRoleId;
@@ -453,4 +449,50 @@ const checkCircularHierarchy = async (roleId, newParentRoleId) => {
   }
 
   return false;
+};
+
+// Get Employees Assigned To A Specific Role
+export const getEmployeesByRole = async (req, res) => {
+  try {
+    const { roleId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(roleId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid role ID",
+      });
+    }
+
+    const role = await Role.findById(roleId);
+
+    if (!role) {
+      return res.status(404).json({
+        success: false,
+        message: "Role not found",
+      });
+    }
+
+    const employees = await Employee.find({
+      roleId: role._id,
+      companyId: role.companyId,
+    })
+      .select("name empId email status")
+      .sort({ name: 1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      roleName: role.roleName,
+      count: employees.length,
+      employees,
+    });
+  } catch (error) {
+    console.error("Get Employees By Role Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to get employees for this role",
+      error: error.message,
+    });
+  }
 };
