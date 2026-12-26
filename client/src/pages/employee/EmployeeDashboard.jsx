@@ -305,12 +305,7 @@ if (draftsToSync.length > 0) {
 
   // If every draft was successfully saved,
   // all submitted IDs are confirmed.
-  const idsToRemove =
-    syncData?.success === true
-      ? draftsToSync.map(
-          (draft) => draft.clientTimesheetId
-        )
-      : savedIds;
+  const idsToRemove = syncData?.savedClientTimesheetIds || [];
 
   // Remove matching drafts from every Redux scope.
   if (idsToRemove.length > 0) {

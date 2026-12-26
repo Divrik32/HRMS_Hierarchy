@@ -2375,7 +2375,7 @@ export const syncCompletedDrafts = async (req, res) => {
     }
 
     const { drafts } = req.body;
-    
+
     if (!Array.isArray(drafts)) {
       return res.status(400).json({
         success: false,
@@ -2398,6 +2398,16 @@ export const syncCompletedDrafts = async (req, res) => {
     const savedClientTimesheetIds = [];
     const failedDrafts = [];
 
+    // Prevent duplicate IDs in the response.
+    const savedIdSet = new Set();
+
+    const addSavedId = (id) => {
+      if (id && !savedIdSet.has(String(id))) {
+        savedIdSet.add(String(id));
+        savedClientTimesheetIds.push(String(id));
+      }
+    };
+
     for (const draft of drafts) {
       const clientTimesheetId = draft?.clientTimesheetId;
 
@@ -2409,20 +2419,23 @@ export const syncCompletedDrafts = async (req, res) => {
           throw new Error("Invalid clientTimesheetId.");
         }
 
-        if (draft.taskStatus !== "Completed") {
-          throw new Error("Only completed tasks can be synced.");
-        }
-
-        // Check whether this draft was already saved.
+        // 1. First check every matching record for this employee
+        // in the Main Timesheet model.
         const existing = await Timesheet.findOne({
           companyId,
           employeeId: employee._id,
           clientTimesheetId,
         });
 
+        // 2. Already exists: return ID for Redux cleanup.
         if (existing) {
-          savedClientTimesheetIds.push(clientTimesheetId);
+          addSavedId(clientTimesheetId);
           continue;
+        }
+
+        // 3. Only new records need completed-task validation.
+        if (draft.taskStatus !== "Completed") {
+          throw new Error("Only completed tasks can be synced.");
         }
 
         if (
@@ -2544,6 +2557,7 @@ export const syncCompletedDrafts = async (req, res) => {
           throw new Error("Invalid efficiency or error value.");
         }
 
+        // 4. Save new record in Main Timesheet model.
         await Timesheet.create({
           companyId,
           employeeId: employee._id,
@@ -2569,10 +2583,11 @@ export const syncCompletedDrafts = async (req, res) => {
           approvalStatus: "Pending",
         });
 
-        savedClientTimesheetIds.push(clientTimesheetId);
+        // 5. Successfully saved: return ID for Redux cleanup.
+        addSavedId(clientTimesheetId);
+
       } catch (error) {
-        // A duplicate-key error can happen if two sync requests
-        // arrive at nearly the same time.
+        // Handle duplicate-key error from simultaneous requests.
         if (error.code === 11000 && clientTimesheetId) {
           const existing = await Timesheet.findOne({
             companyId,
@@ -2581,7 +2596,7 @@ export const syncCompletedDrafts = async (req, res) => {
           });
 
           if (existing) {
-            savedClientTimesheetIds.push(clientTimesheetId);
+            addSavedId(clientTimesheetId);
             continue;
           }
         }
@@ -2595,12 +2610,15 @@ export const syncCompletedDrafts = async (req, res) => {
 
     return res.status(failedDrafts.length ? 207 : 200).json({
       success: failedDrafts.length === 0,
+
       message: failedDrafts.length
         ? "Some completed drafts could not be synced."
         : "Completed drafts synced successfully.",
+
       savedClientTimesheetIds,
       failedDrafts,
     });
+
   } catch (error) {
     console.error("Sync Completed Drafts Error:", error);
 
