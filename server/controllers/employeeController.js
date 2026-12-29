@@ -89,6 +89,10 @@ export const createEmployee = async (req, res) => {
       companyId,
       departmentId,
       roleId,
+      ipAddress,
+      macAddress,
+      employmentType,
+      employeeLocation,
     } = req.body;
 
     if (
@@ -101,12 +105,28 @@ export const createEmployee = async (req, res) => {
       !password ||
       !companyId ||
       !departmentId ||
-      !roleId
+      !roleId ||
+      !employmentType ||
+      !employeeLocation
     ) {
       return res.status(400).json({
         success: false,
         message:
-          "Name, employee ID, phone, address, gender, email, password, company, department and role are required",
+          "Name, employee ID, phone, address, gender, email, password, company, department, role, employment type and employee location are required",
+      });
+    }
+
+    const allowedEmploymentTypes = [
+      "Permanent",
+      "Daily Wages",
+      "Trainee",
+      "Contractual",
+    ];
+
+    if (!allowedEmploymentTypes.includes(employmentType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid employment type",
       });
     }
 
@@ -213,6 +233,12 @@ export const createEmployee = async (req, res) => {
       companyId,
       departmentId,
       roleId,
+      employmentType,
+      employeeLocation: employeeLocation.trim(),
+      ipAddress:
+        typeof ipAddress === "string" ? ipAddress.trim() : "",
+      macAddress:
+        typeof macAddress === "string" ? macAddress.trim() : "",
     });
 
     const employeeResponse = employee.toObject();
@@ -618,7 +644,6 @@ export const getEmployeeById = async (req, res) => {
 // =====================================================
 // UPDATE EMPLOYEE - SUPER ADMIN
 // =====================================================
-
 export const updateEmployee = async (req, res) => {
   const uploadedFiles = [
     ...(req.files?.profilePic || []),
@@ -637,6 +662,11 @@ export const updateEmployee = async (req, res) => {
       companyId,
       departmentId,
       roleId,
+      ipAddress,
+      macAddress,
+      newPassword,
+      employmentType,
+      employeeLocation,
     } = req.body;
 
     if (!mongoose.Types.ObjectId.isValid(employeeId)) {
@@ -654,6 +684,51 @@ export const updateEmployee = async (req, res) => {
         message: "Employee not found",
       });
     }
+
+    // Validate required Employment Type and Employee Location.
+    const allowedEmploymentTypes = [
+      "Permanent",
+      "Daily Wages",
+      "Trainee",
+      "Contractual",
+    ];
+
+    const finalEmploymentType =
+      employmentType !== undefined
+        ? employmentType
+        : employee.employmentType;
+
+    const finalEmployeeLocation =
+      employeeLocation !== undefined
+        ? employeeLocation
+        : employee.employeeLocation;
+
+    if (!finalEmploymentType) {
+      return res.status(400).json({
+        success: false,
+        message: "Employment type is required",
+      });
+    }
+
+    if (!allowedEmploymentTypes.includes(finalEmploymentType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid employment type",
+      });
+    }
+
+    if (
+      typeof finalEmployeeLocation !== "string" ||
+      !finalEmployeeLocation.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Employee location is required",
+      });
+    }
+
+    employee.employmentType = finalEmploymentType;
+    employee.employeeLocation = finalEmployeeLocation.trim();
 
     const finalCompanyId = companyId || employee.companyId;
     const finalDepartmentId = departmentId || employee.departmentId;
@@ -781,6 +856,29 @@ export const updateEmployee = async (req, res) => {
       employee.email = normalizedEmail;
     }
 
+    // Update IP Address and MAC Address only when provided.
+    if (ipAddress !== undefined) {
+      if (typeof ipAddress !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "IP address must be a string",
+        });
+      }
+
+      employee.ipAddress = ipAddress.trim();
+    }
+
+    if (macAddress !== undefined) {
+      if (typeof macAddress !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "MAC address must be a string",
+        });
+      }
+
+      employee.macAddress = macAddress.trim();
+    }
+
     employee.companyId = finalCompanyId;
     employee.departmentId = finalDepartmentId;
     employee.roleId = finalRoleId;
@@ -799,6 +897,24 @@ export const updateEmployee = async (req, res) => {
           uploadedAt: new Date(),
         }))
       );
+    }
+
+    // Super Admin can directly update employee password.
+    if (newPassword !== undefined) {
+      if (
+        typeof newPassword !== "string" ||
+        newPassword.trim().length < 6
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Password must be at least 6 characters long",
+        });
+      }
+
+      employee.password = await bcrypt.hash(newPassword, 10);
+
+      employee.resetOtp = "";
+      employee.resetOtpExpire = null;
     }
 
     await employee.save();

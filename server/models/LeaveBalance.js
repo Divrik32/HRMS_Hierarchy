@@ -47,6 +47,21 @@ const leaveBalanceSchema = new mongoose.Schema(
       min: 0,
     },
 
+    // Month-wise approved unpaid leave days for payroll.
+    unpaidLeavesByMonth: [
+      {
+        month: {
+          type: String, // YYYY-MM format, e.g. "2026-01"
+          required: true,
+        },
+        days: {
+          type: Number,
+          default: 0,
+          min: 0,
+        },
+      },
+    ],
+
     accrualHistory: [
       {
         month: {

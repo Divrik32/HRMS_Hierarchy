@@ -36,6 +36,10 @@ const initialForm = {
   gender: "Male",
   email: "",
   password: "",
+  ipAddress: "",
+  macAddress: "",
+  employmentType: "Permanent",
+  employeeLocation: "",
   companyId: "",
   departmentId: "",
   roleId: "",
@@ -369,20 +373,22 @@ export default function Employees() {
 
   const openEdit = (employee) => {
     setSelectedEmployee(employee);
-
     setForm({
-      name: employee.name || "",
-      empId: employee.empId || "",
-      phone: employee.phone || "",
-      presentAddress: employee.presentAddress || "",
-      gender: employee.gender || "Male",
-      email: employee.email || "",
-      password: "",
-      companyId: String(getId(employee.companyId) || companyId || ""),
-      departmentId: String(getId(employee.departmentId) || ""),
-      roleId: String(getId(employee.roleId) || ""),
-    });
-
+  name: employee.name || "",
+  empId: employee.empId || "",
+  phone: employee.phone || "",
+  presentAddress: employee.presentAddress || "",
+  gender: employee.gender || "Male",
+  email: employee.email || "",
+  password: "",
+  ipAddress: employee.ipAddress || "",
+  macAddress: employee.macAddress || "",
+  employmentType: employee.employmentType || "Permanent",
+  employeeLocation: employee.employeeLocation || "",
+  companyId: String(getId(employee.companyId) || companyId || ""),
+  departmentId: String(getId(employee.departmentId) || ""),
+  roleId: String(getId(employee.roleId) || ""),
+});
     setProfilePic(null);
     setCropFile(null);
     setPreview(employee.profilePic ? getImageUrl(employee.profilePic) : "");
@@ -514,19 +520,35 @@ if (!parsedPhone || !/^\d{10}$/.test(parsedPhone.nationalNumber)) {
       body.append("companyId", form.companyId || companyId);
       body.append("departmentId", form.departmentId);
       body.append("roleId", form.roleId);
+      body.append("ipAddress", form.ipAddress.trim());
+      body.append("macAddress", form.macAddress.trim());
+      body.append("employmentType", form.employmentType);
+      body.append("employeeLocation", form.employeeLocation.trim());
 
       if (profilePic) {
         body.append("profilePic", profilePic);
       }
 
       if (selectedEmployee) {
-        await api.put(`/employees/${selectedEmployee._id}`, body);
-      } else {
-        body.append("empId", form.empId.trim());
-        body.append("password", form.password);
+  // Update password only when a new password is entered.
+  if (form.password.trim()) {
+    if (form.password.trim().length < 6) {
+      toast.dismiss(toastId);
+      toast.error("Password must be at least 6 characters long.");
+      setSaving(false);
+      return;
+    }
 
-        await api.post("/employees", body);
-      }
+    body.append("newPassword", form.password.trim());
+  }
+
+  await api.put(`/employees/${selectedEmployee._id}`, body);
+} else {
+  body.append("empId", form.empId.trim());
+  body.append("password", form.password);
+
+  await api.post("/employees", body);
+}
 
       toast.update(toastId, {
         render: selectedEmployee
@@ -1082,35 +1104,46 @@ const closeModal = () => {
                   placeholder="employee@example.com"
                 />
               </div>
+<div>
+  <label className={labelClass}>
+    {selectedEmployee ? "New Password" : "Initial Password"}
+    {!selectedEmployee && " *"}
+  </label>
 
-{!selectedEmployee && (
-  <div>
-    <label className={labelClass}>Initial Password *</label>
+  <div className="relative">
+    <input
+      required={!selectedEmployee}
+      minLength={6}
+      type={showPassword ? "text" : "password"}
+      name="password"
+      value={form.password}
+      onChange={handleInput}
+      className={`${inputClass} pr-11`}
+      placeholder={
+        selectedEmployee
+          ? "Leave blank to keep current password"
+          : "At least 6 characters"
+      }
+    />
 
-    <div className="relative">
-      <input
-        required
-        minLength={6}
-        type={showPassword ? "text" : "password"}
-        name="password"
-        value={form.password}
-        onChange={handleInput}
-        className={`${inputClass} pr-11`}
-        placeholder="At least 6 characters"
-      />
-
-      <button
-        type="button"
-        onClick={() => setShowPassword((previous) => !previous)}
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-black-500 hover:text-blue-600"
-        aria-label={showPassword ? "Hide password" : "Show password"}
-        title={showPassword ? "Hide password" : "Show password"}
-      >
-        {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-      </button>
-    </div>
+    <button
+      type="button"
+      onClick={() => setShowPassword((previous) => !previous)}
+      className="absolute right-3 top-1/2 -translate-y-1/2 text-black-500 hover:text-blue-600"
+      aria-label={showPassword ? "Hide password" : "Show password"}
+      title={showPassword ? "Hide password" : "Show password"}
+    >
+      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+    </button>
   </div>
-)}
+
+  {selectedEmployee && (
+    <p className="mt-1 text-xs text-black-500">
+      Leave blank if you do not want to change the current password.
+    </p>
+  )}
+</div>
+
 <div>
   <label className={labelClass}>Phone *</label>
 
@@ -1157,6 +1190,85 @@ const closeModal = () => {
                   placeholder="Enter present address"
                 />
               </div>
+              <div>
+  <label className={labelClass}>Employment Type *</label>
+  <select
+    required
+    name="employmentType"
+    value={form.employmentType}
+    onChange={handleInput}
+    className={inputClass}
+  >
+    <option value="Permanent">Permanent</option>
+    <option value="Daily Wages">Daily Wages</option>
+    <option value="Trainee">Trainee</option>
+    <option value="Contractual">Contractual</option>
+  </select>
+</div>
+<div>
+  <label className={labelClass}>Employee Location (State) *</label>
+  <select
+    required
+    name="employeeLocation"
+    value={form.employeeLocation}
+    onChange={handleInput}
+    className={inputClass}
+  >
+    <option value="">Select State</option>
+    <option value="Andhra Pradesh">Andhra Pradesh</option>
+    <option value="Arunachal Pradesh">Arunachal Pradesh</option>
+    <option value="Assam">Assam</option>
+    <option value="Bihar">Bihar</option>
+    <option value="Chhattisgarh">Chhattisgarh</option>
+    <option value="Goa">Goa</option>
+    <option value="Gujarat">Gujarat</option>
+    <option value="Haryana">Haryana</option>
+    <option value="Himachal Pradesh">Himachal Pradesh</option>
+    <option value="Jharkhand">Jharkhand</option>
+    <option value="Karnataka">Karnataka</option>
+    <option value="Kerala">Kerala</option>
+    <option value="Madhya Pradesh">Madhya Pradesh</option>
+    <option value="Maharashtra">Maharashtra</option>
+    <option value="Manipur">Manipur</option>
+    <option value="Meghalaya">Meghalaya</option>
+    <option value="Mizoram">Mizoram</option>
+    <option value="Nagaland">Nagaland</option>
+    <option value="Odisha">Odisha</option>
+    <option value="Punjab">Punjab</option>
+    <option value="Rajasthan">Rajasthan</option>
+    <option value="Sikkim">Sikkim</option>
+    <option value="Tamil Nadu">Tamil Nadu</option>
+    <option value="Telangana">Telangana</option>
+    <option value="Tripura">Tripura</option>
+    <option value="Uttar Pradesh">Uttar Pradesh</option>
+    <option value="Uttarakhand">Uttarakhand</option>
+    <option value="West Bengal">West Bengal</option>
+  </select>
+</div>
+
+              <div>
+  <label className={labelClass}>IP Address</label>
+  <input
+    type="text"
+    name="ipAddress"
+    value={form.ipAddress}
+    onChange={handleInput}
+    className={inputClass}
+    placeholder="Enter IP address"
+  />
+</div>
+
+<div>
+  <label className={labelClass}>MAC Address</label>
+  <input
+    type="text"
+    name="macAddress"
+    value={form.macAddress}
+    onChange={handleInput}
+    className={inputClass}
+    placeholder="Enter MAC address"
+  />
+</div>
 
               <div>
                 <label className={labelClass}>Department *</label>
@@ -1282,9 +1394,29 @@ const closeModal = () => {
                 icon: UserRound,
               },
               {
+                label: "Employment Type",
+                value: selectedEmployee.employmentType,
+                icon: BriefcaseBusiness,
+              },
+              {
+                label: "Employee Location",
+                value: selectedEmployee.employeeLocation,
+                icon: MapPin,
+              },
+              {
                 label: "Present Address",
                 value: selectedEmployee.presentAddress,
                 icon: MapPin,
+              },
+              {
+                label: "IP Address",
+                value: selectedEmployee.ipAddress,
+                icon: Wifi,
+              },
+              {
+                label: "MAC Address",
+                value: selectedEmployee.macAddress,
+                icon: Monitor,
               },
               {
                 label: "Created At",

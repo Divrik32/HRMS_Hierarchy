@@ -711,26 +711,125 @@ export const approveLeaveRequest = async (req, res) => {
 
       // =========================================
       // ADD UNPAID DAYS TO EXTRA LEAVE
+      // AND MONTH-WISE UNPAID LEAVE RECORD
       // =========================================
 
       const unpaidDays = Number(request.unpaidDays || 0);
 
       if (unpaidDays > 0) {
-        await LeaveBalance.findOneAndUpdate(
-          {
+        const leaveDates = [...(request.leaveDates || [])].sort(
+          (a, b) => new Date(a.date) - new Date(b.date)
+        );
+
+        let remainingUnpaid = unpaidDays;
+
+        const monthlyUnpaidMap = new Map();
+
+        // Allocate unpaid days from the LAST leave date
+        for (let i = leaveDates.length - 1; i >= 0; i--) {
+          if (remainingUnpaid <= 0) break;
+
+          const leaveDate = leaveDates[i];
+
+          const capacity =
+            leaveDate.dayType === "Half Day"
+              ? 0.5
+              : leaveDate.dayType === "Full Day"
+              ? 1
+              : 0;
+
+          if (!capacity || !leaveDate.date) {
+            throw new Error(
+              `Invalid leave date/dayType in request ${request._id}`
+            );
+          }
+
+          const unpaidForDate = Math.min(
+            capacity,
+            remainingUnpaid
+          );
+
+          // Get YYYY-MM using Kolkata timezone
+          const parts = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Kolkata",
+            year: "numeric",
+            month: "2-digit",
+          }).formatToParts(new Date(leaveDate.date));
+
+          const year = parts.find(
+            (p) => p.type === "year"
+          ).value;
+
+          const month = parts.find(
+            (p) => p.type === "month"
+          ).value;
+
+          const monthKey = `${year}-${month}`;
+
+          monthlyUnpaidMap.set(
+            monthKey,
+            Number(
+              (
+                (monthlyUnpaidMap.get(monthKey) || 0) +
+                unpaidForDate
+              ).toFixed(2)
+            )
+          );
+
+          remainingUnpaid = Number(
+            (remainingUnpaid - unpaidForDate).toFixed(2)
+          );
+        }
+
+        if (remainingUnpaid > 0) {
+          throw new Error(
+            `Could not allocate ${remainingUnpaid} unpaid days for request ${request._id}`
+          );
+        }
+
+        // Create or update LeaveBalance
+        let leaveBalance = await LeaveBalance.findOne({
+          employeeId: request.employeeId,
+          companyId,
+        }).session(session);
+
+        if (!leaveBalance) {
+          leaveBalance = new LeaveBalance({
             employeeId: request.employeeId,
             companyId,
-          },
-          {
-            $inc: {
-              extraLeaveTaken: unpaidDays,
-            },
-          },
-          {
-            session,
-            upsert: true,
-          }
+            extraLeaveTaken: 0,
+            unpaidLeavesByMonth: [],
+          });
+        }
+
+        // Update total extra leave
+        leaveBalance.extraLeaveTaken = Number(
+          (
+            Number(leaveBalance.extraLeaveTaken || 0) +
+            unpaidDays
+          ).toFixed(2)
         );
+
+        // Update month-wise records
+        for (const [month, days] of monthlyUnpaidMap) {
+          const existingMonth =
+            leaveBalance.unpaidLeavesByMonth.find(
+              (item) => item.month === month
+            );
+
+          if (existingMonth) {
+            existingMonth.days = Number(
+              (Number(existingMonth.days || 0) + days).toFixed(2)
+            );
+          } else {
+            leaveBalance.unpaidLeavesByMonth.push({
+              month,
+              days,
+            });
+          }
+        }
+
+        await leaveBalance.save({ session });
       }
 
       // =========================================
@@ -1370,6 +1469,7 @@ export const withdrawLeaveRequest = async (req, res) => {
 
   try {
     const { leaveRequestId } = req.params;
+    const { reason } = req.body;
 
     const employeeId = getCurrentUserId(req);
     const companyId = getCompanyId(req);
@@ -1387,18 +1487,60 @@ export const withdrawLeaveRequest = async (req, res) => {
     }
 
     let result;
+    let responseMessage = "";
 
     await session.withTransaction(async () => {
       const request = await LeaveRequest.findOne({
         _id: leaveRequestId,
         employeeId,
         companyId,
-        status: "Pending",
       }).session(session);
 
       if (!request) {
+        throw new Error("Leave request not found.");
+      }
+
+      // =========================================
+      // APPROVED LEAVE: SUBMIT WITHDRAWAL REQUEST
+      // =========================================
+
+      if (request.status === "Approved") {
+        if (!reason || !reason.trim()) {
+          throw new Error(
+            "Withdrawal reason is required for approved leave."
+          );
+        }
+
+        // Prevent duplicate pending withdrawal requests.
+        if (request.withdrawalStatus === "Pending") {
+          throw new Error(
+            "Your withdrawal request is already pending."
+          );
+        }
+
+        // Store every withdrawal reason.
+        request.withdrawalReasons.push(reason.trim());
+
+        // Set latest withdrawal request status.
+        request.withdrawalStatus = "Pending";
+
+        await request.save({ session });
+
+        result = request;
+
+        responseMessage =
+          "Withdrawal request submitted successfully. Waiting for approval.";
+
+        return;
+      }
+
+      // =========================================
+      // PENDING LEAVE: DIRECT WITHDRAWAL
+      // =========================================
+
+      if (request.status !== "Pending") {
         throw new Error(
-          "Pending leave request not found. You can withdraw only your own pending request."
+          "You can withdraw only pending or approved leave requests."
         );
       }
 
@@ -1455,7 +1597,7 @@ export const withdrawLeaveRequest = async (req, res) => {
       }
 
       // =========================================
-      // UPDATE REQUEST STATUS
+      // UPDATE LEAVE STATUS
       // =========================================
 
       request.status = "Withdrawn";
@@ -1470,16 +1612,211 @@ export const withdrawLeaveRequest = async (req, res) => {
       await request.save({ session });
 
       result = request;
+
+      responseMessage =
+        "Leave request withdrawn successfully. Applicable leave balance refunded.";
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: responseMessage,
+      request: result,
+    });
+  } catch (error) {
+    console.error("Withdraw Leave Request Error:", error);
+
+    return sendError(res, 400, error.message);
+  } finally {
+    await session.endSession();
+  }
+};
+export const acceptWithdrawalRequest = async (req, res) => {
+  const session = await mongoose.startSession();
+
+  try {
+    const { leaveRequestId } = req.params;
+
+    const employeeId = getCurrentUserId(req);
+    const companyId = getCompanyId(req);
+
+    if (
+      !mongoose.Types.ObjectId.isValid(leaveRequestId) ||
+      !employeeId ||
+      !companyId
+    ) {
+      return sendError(
+        res,
+        400,
+        "Invalid leave request information."
+      );
+    }
+
+    let result;
+
+    await session.withTransaction(async () => {
+      const request = await LeaveRequest.findOne({
+        _id: leaveRequestId,
+        companyId,
+        status: "Approved",
+        withdrawalStatus: "Pending",
+      }).session(session);
+
+      if (!request) {
+        throw new Error(
+          "Pending withdrawal request not found."
+        );
+      }
+
+      // =========================================
+      // RESTORE LEAVE BALANCE
+      // =========================================
+
+      if (request.balanceDeducted) {
+        if (!request.leaveType) {
+          if (request.isUnpaidLeave === true) {
+            request.balanceDeducted = false;
+          } else {
+            throw new Error(
+              "Leave type is missing for the deducted balance."
+            );
+          }
+        } else {
+          const balanceField = getBalanceField(
+            request.leaveType
+          );
+
+          if (!balanceField) {
+            throw new Error(
+              `Invalid balance field for ${request.leaveType}.`
+            );
+          }
+
+          const refundDays = Number(request.leaveDays || 0);
+
+          if (refundDays > 0) {
+            const refund = await LeaveBalance.updateOne(
+              {
+                employeeId: request.employeeId,
+                companyId,
+              },
+              {
+                $inc: {
+                  [balanceField]: refundDays,
+                },
+              },
+              { session }
+            );
+
+            if (refund.matchedCount === 0) {
+              throw new Error(
+                "Employee leave balance not found during refund."
+              );
+            }
+          }
+
+          request.balanceDeducted = false;
+        }
+      }
+
+      // =========================================
+      // ACCEPT WITHDRAWAL REQUEST
+      // =========================================
+
+      request.withdrawalStatus = "Accepted";
+      request.status = "Withdrawn";
+
+      request.actionHistory.push({
+        action: "Withdrawn",
+        performedBy: employeeId,
+        performedAt: new Date(),
+        remarks:
+          "Withdrawal request accepted. Applicable leave balance restored.",
+      });
+
+      await request.save({ session });
+
+      result = request;
     });
 
     return res.status(200).json({
       success: true,
       message:
-        "Leave request withdrawn successfully. Applicable leave balance refunded.",
+        "Withdrawal request accepted successfully. Leave request withdrawn and applicable leave balance restored.",
       request: result,
     });
   } catch (error) {
-    console.error("Withdraw Leave Request Error:", error);
+    console.error("Accept Withdrawal Request Error:", error);
+
+    return sendError(res, 400, error.message);
+  } finally {
+    await session.endSession();
+  }
+};
+export const rejectWithdrawalRequest = async (req, res) => {
+  const session = await mongoose.startSession();
+
+  try {
+    const { leaveRequestId } = req.params;
+
+    const employeeId = getCurrentUserId(req);
+    const companyId = getCompanyId(req);
+
+    if (
+      !mongoose.Types.ObjectId.isValid(leaveRequestId) ||
+      !employeeId ||
+      !companyId
+    ) {
+      return sendError(
+        res,
+        400,
+        "Invalid leave request information."
+      );
+    }
+
+    let result;
+
+    await session.withTransaction(async () => {
+      const request = await LeaveRequest.findOne({
+        _id: leaveRequestId,
+        companyId,
+        status: "Approved",
+        withdrawalStatus: "Pending",
+      }).session(session);
+
+      if (!request) {
+        throw new Error(
+          "Pending withdrawal request not found."
+        );
+      }
+
+      // =========================================
+      // REJECT WITHDRAWAL REQUEST
+      // =========================================
+
+      request.withdrawalStatus = "Rejected";
+
+      // Original leave status remains Approved.
+      request.status = "Approved";
+
+      request.actionHistory.push({
+        action: "Rejected",
+        performedBy: employeeId,
+        performedAt: new Date(),
+        remarks: "Withdrawal request rejected.",
+      });
+
+      await request.save({ session });
+
+      result = request;
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Withdrawal request rejected successfully.",
+      request: result,
+    });
+  } catch (error) {
+    console.error("Reject Withdrawal Request Error:", error);
 
     return sendError(res, 400, error.message);
   } finally {
@@ -2156,5 +2493,220 @@ export const getCompanyCurrentYearLeaveSummary = async (req, res) => {
     console.error("Get Company Current Year Leave Summary Error:", error);
 
     return sendError(res, 500, error.message);
+  }
+};
+
+export const getAllEmployeeLeaveBalancesForSuperAdmin = async (req, res) => {
+  try {
+    const companyId = req.companyId;
+
+    if (!companyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Company ID is required.",
+      });
+    }
+
+    const employees = await Employee.find({
+      companyId,
+    })
+      .select("name empId email roleId departmentId")
+      .populate("roleId", "roleName")
+      .populate("departmentId", "departmentName")
+      .sort({ name: 1 })
+      .lean();
+
+    const employeeIds = employees.map(
+      (employee) => employee._id
+    );
+
+    const balances = await LeaveBalance.find({
+      companyId,
+      employeeId: { $in: employeeIds },
+    }).lean();
+
+    const balanceMap = new Map(
+      balances.map((balance) => [
+        balance.employeeId.toString(),
+        balance,
+      ])
+    );
+
+    const result = employees.map((employee) => ({
+      employee,
+      leaveBalance:
+        balanceMap.get(employee._id.toString()) || {
+          casualLeave: 0,
+          sickLeave: 0,
+          paidLeave: 0,
+          compOff: 0,
+          extraLeaveTaken: 0,
+          unpaidLeavesByMonth: [],
+        },
+    }));
+
+    return res.status(200).json({
+      success: true,
+      count: result.length,
+      employees: result,
+    });
+  } catch (error) {
+    console.error("Get All Employee Leave Balances Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch employee leave balances.",
+      error: error.message,
+    });
+  }
+};
+export const updateEmployeeLeaveBalance = async (req, res) => {
+  try {
+    // Verify Super Admin
+    if (req.user?.role !== "superadmin") {
+      return res.status(403).json({
+        success: false,
+        message: "Only Super Admin can update leave balances.",
+      });
+    }
+
+    // Company ID from superAdminCompanyAuth middleware
+    const companyId = req.companyId;
+
+    const { employeeId, field, value, month } = req.body;
+
+    if (
+      !companyId ||
+      !mongoose.Types.ObjectId.isValid(employeeId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid employee or company information.",
+      });
+    }
+
+    // Verify employee belongs to selected company
+    const employee = await Employee.findOne({
+      _id: employeeId,
+      companyId,
+    });
+
+    if (!employee) {
+      return res.status(404).json({
+        success: false,
+        message: "Employee not found.",
+      });
+    }
+
+    // Validate numeric value
+    const numericValue = Number(value);
+
+    if (
+      value === undefined ||
+      value === null ||
+      value === "" ||
+      !Number.isFinite(numericValue) ||
+      numericValue < 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Leave balance must be a valid non-negative number.",
+      });
+    }
+
+    // Allowed normal leave balance fields
+    const allowedFields = [
+      "casualLeave",
+      "sickLeave",
+      "paidLeave",
+      "compOff",
+    ];
+
+    // Find or create LeaveBalance
+    let leaveBalance = await LeaveBalance.findOne({
+      employeeId,
+      companyId,
+    });
+
+    if (!leaveBalance) {
+      leaveBalance = new LeaveBalance({
+        employeeId,
+        companyId,
+      });
+    }
+
+    // Update normal leave balance fields
+    if (allowedFields.includes(field)) {
+      leaveBalance[field] = numericValue;
+    }
+
+    // Update month-wise unpaid leave
+    else if (field === "unpaidLeavesByMonth") {
+      if (
+        typeof month !== "string" ||
+        !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "A valid month is required in YYYY-MM format for unpaid leave.",
+        });
+      }
+
+      if (!Array.isArray(leaveBalance.unpaidLeavesByMonth)) {
+        leaveBalance.unpaidLeavesByMonth = [];
+      }
+
+      // Get current month in Kolkata timezone
+      const currentMonth = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+      }).format(new Date());
+
+      // Find existing month's unpaid leave
+      const existingMonth = leaveBalance.unpaidLeavesByMonth.find(
+        (item) => item.month === month
+      );
+
+if (existingMonth) {
+  existingMonth.days += numericValue;
+} else {
+  leaveBalance.unpaidLeavesByMonth.push({
+    month,
+    days: numericValue,
+  });
+}
+
+// Update current month's unpaid leave usage only.
+if (month === currentMonth) {
+  leaveBalance.extraLeaveTaken =
+    (leaveBalance.extraLeaveTaken || 0) + numericValue;
+}
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid leave balance field.",
+      });
+    }
+
+    await leaveBalance.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Employee leave balance updated successfully.",
+      data: leaveBalance,
+    });
+  } catch (error) {
+    console.error(
+      "Super Admin Update Employee Leave Balance Error:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update employee leave balance.",
+      error: error.message,
+    });
   }
 };

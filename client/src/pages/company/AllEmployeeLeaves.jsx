@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
@@ -253,8 +252,48 @@ const AllEmployeeLeaves = () => {
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [balanceSearch, setBalanceSearch] = useState("");
 
   const [selectedLeave, setSelectedLeave] = useState(null);
+const [leaveBalanceEmployees, setLeaveBalanceEmployees] = useState([]);
+const [balanceLoading, setBalanceLoading] = useState(false);
+
+const currentDate = new Date();
+
+const [selectedMonth, setSelectedMonth] = useState(
+  currentDate.getMonth() + 1
+);
+const [selectedYear, setSelectedYear] = useState(
+  currentDate.getFullYear()
+);
+
+const [editingBalance, setEditingBalance] = useState(null);
+const [editBalanceValue, setEditBalanceValue] = useState("");
+
+const [unpaidEditorEmployeeId, setUnpaidEditorEmployeeId] = useState(null);
+const [unpaidDaysInput, setUnpaidDaysInput] = useState("");
+
+const [updatingBalance, setUpdatingBalance] = useState(false);
+
+const months = [
+  { value: 1, label: "January" },
+  { value: 2, label: "February" },
+  { value: 3, label: "March" },
+  { value: 4, label: "April" },
+  { value: 5, label: "May" },
+  { value: 6, label: "June" },
+  { value: 7, label: "July" },
+  { value: 8, label: "August" },
+  { value: 9, label: "September" },
+  { value: 10, label: "October" },
+  { value: 11, label: "November" },
+  { value: 12, label: "December" },
+];
+
+const years = Array.from(
+  { length: 7 },
+  (_, index) => currentDate.getFullYear() - index
+);
 
   // =====================================================
   // FETCH ALL EMPLOYEE LEAVES
@@ -288,6 +327,256 @@ const AllEmployeeLeaves = () => {
     }
   }, []);
 
+  // =====================================================
+// FETCH EMPLOYEE LEAVE BALANCES
+// =====================================================
+
+const fetchLeaveBalances = useCallback(async () => {
+  try {
+    setBalanceLoading(true);
+
+    const { data } = await api.get(
+      "/leaves/super-admin/all-employee-leave-balances"
+    );
+
+    if (data.success) {
+      setLeaveBalanceEmployees(data.employees || []);
+    } else {
+      toast.error(
+        data.message || "Failed to load employee leave balances."
+      );
+    }
+  } catch (error) {
+    console.error("Fetch Leave Balances Error:", error);
+
+    toast.error(
+      error.response?.data?.message ||
+        "Unable to load employee leave balances."
+    );
+  } finally {
+    setBalanceLoading(false);
+  }
+}, []);
+
+useEffect(() => {
+  fetchLeaveBalances();
+}, [fetchLeaveBalances]);
+
+// =====================================================
+// CURRENT MONTH HELPER
+// =====================================================
+
+const getCurrentMonthKey = () => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === "year").value;
+  const month = parts.find((part) => part.type === "month").value;
+
+  return `${year}-${month}`;
+};
+
+// =====================================================
+// GET MONTH-WISE UNPAID LEAVE
+// =====================================================
+
+const getUnpaidDays = (leaveBalance, month, year) => {
+  const monthKey = `${year}-${String(month).padStart(2, "0")}`;
+
+  // Current month uses extraLeaveTaken as its current usage count.
+  if (monthKey === getCurrentMonthKey()) {
+    return Number(leaveBalance?.extraLeaveTaken || 0);
+  }
+
+  return Number(
+    leaveBalance?.unpaidLeavesByMonth?.find(
+      (item) => item.month === monthKey
+    )?.days || 0
+  );
+};
+
+// =====================================================
+// NORMAL LEAVE BALANCE INLINE EDIT
+// =====================================================
+
+const openBalanceEditor = (employeeId, field, value) => {
+  setEditingBalance({ employeeId, field });
+  setEditBalanceValue(String(value ?? 0));
+};
+
+const handleBalanceUpdate = async (employeeId, field, inputValue) => {
+  if (!employeeId || !field) return;
+
+  const numericValue = Number(inputValue);
+
+  if (
+    inputValue === "" ||
+    !Number.isFinite(numericValue) ||
+    numericValue < 0
+  ) {
+    toast.error("Please enter a valid non-negative number.");
+    return;
+  }
+
+  try {
+    setUpdatingBalance(true);
+
+    const { data } = await api.put(
+      "/leaves/update-employee-leave-balance",
+      {
+        employeeId,
+        field,
+        value: numericValue,
+      }
+    );
+
+    if (data.success) {
+      setLeaveBalanceEmployees((prev) =>
+        prev.map((item) =>
+          item.employee._id === employeeId
+            ? { ...item, leaveBalance: data.data }
+            : item
+        )
+      );
+
+      toast.success("Leave balance updated successfully.");
+    }
+  } catch (error) {
+    console.error("Update Leave Balance Error:", error);
+
+    toast.error(
+      error.response?.data?.message ||
+        "Failed to update leave balance."
+    );
+  } finally {
+    setEditingBalance(null);
+    setEditBalanceValue("");
+    setUpdatingBalance(false);
+  }
+};
+
+// =====================================================
+// OPEN UNPAID LEAVE ADD SECTION
+// =====================================================
+
+const openUnpaidEditor = (employeeId, leaveBalance) => {
+  setUnpaidEditorEmployeeId(employeeId);
+
+  // Default to current month and current year.
+  const now = new Date();
+
+  const currentParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(now);
+
+  const currentYear = Number(
+    currentParts.find((part) => part.type === "year").value
+  );
+
+  const currentMonth = Number(
+    currentParts.find((part) => part.type === "month").value
+  );
+
+  setSelectedMonth(currentMonth);
+  setSelectedYear(currentYear);
+  setUnpaidDaysInput("");
+};
+
+// =====================================================
+// UNPAID MONTH/YEAR CHANGE
+// =====================================================
+
+const handleUnpaidMonthChange = (value) => {
+  setSelectedMonth(Number(value));
+};
+
+const handleUnpaidYearChange = (value) => {
+  setSelectedYear(Number(value));
+};
+
+// =====================================================
+// ADD UNPAID LEAVE
+// =====================================================
+
+const handleUnpaidLeaveUpdate = async (employeeId, leaveBalance) => {
+  const numericValue = Number(unpaidDaysInput);
+
+  if (
+    unpaidDaysInput === "" ||
+    !Number.isFinite(numericValue) ||
+    numericValue <= 0
+  ) {
+    toast.error("Please enter a valid number of unpaid leave days to add.");
+    return;
+  }
+
+  const monthKey = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}`;
+
+  const existingDays = getUnpaidDays(
+    leaveBalance,
+    selectedMonth,
+    selectedYear
+  );
+
+  const newTotal = existingDays + numericValue;
+
+  const monthName = months.find(
+    (item) => item.value === selectedMonth
+  )?.label;
+
+  const confirmed = window.confirm(
+    `${monthName} ${selectedYear} already has ${formatDays(existingDays)} unpaid leave days.\n\n` +
+      `You are about to add ${formatDays(numericValue)} more unpaid leave days.\n` +
+      `The total unpaid leave for ${monthName} ${selectedYear} will become ${formatDays(newTotal)} days.\n\n` +
+      `Do you want to continue?`
+  );
+
+  if (!confirmed) return;
+
+  try {
+    setUpdatingBalance(true);
+
+    const { data } = await api.put(
+      "/leaves/update-employee-leave-balance",
+      {
+        employeeId,
+        field: "unpaidLeavesByMonth",
+        month: monthKey,
+        value: numericValue,
+      }
+    );
+
+    if (data.success) {
+      setLeaveBalanceEmployees((prev) =>
+        prev.map((item) =>
+          item.employee._id === employeeId
+            ? { ...item, leaveBalance: data.data }
+            : item
+        )
+      );
+
+      setUnpaidEditorEmployeeId(null);
+      setUnpaidDaysInput("");
+
+      toast.success("Unpaid leave added successfully.");
+    }
+  } catch (error) {
+    console.error("Add Unpaid Leave Error:", error);
+
+    toast.error(
+      error.response?.data?.message ||
+        "Failed to add unpaid leave."
+    );
+  } finally {
+    setUpdatingBalance(false);
+  }
+};
+
   useEffect(() => {
     fetchRequests();
   }, [fetchRequests]);
@@ -297,9 +586,15 @@ const AllEmployeeLeaves = () => {
   // =====================================================
 
   const handleRefresh = async () => {
-    setRefreshing(true);
-    await fetchRequests();
-  };
+  setRefreshing(true);
+
+  await Promise.all([
+    fetchRequests(),
+    fetchLeaveBalances(),
+  ]);
+
+  setRefreshing(false);
+};
 
   // =====================================================
   // FILTERED REQUESTS
@@ -336,6 +631,31 @@ const AllEmployeeLeaves = () => {
       return matchesSearch && matchesStatus;
     });
   }, [requests, search, statusFilter]);
+
+  // =====================================================
+// FILTERED EMPLOYEE LEAVE BALANCES
+// =====================================================
+
+const filteredBalanceEmployees = useMemo(() => {
+  const searchText = balanceSearch.trim().toLowerCase();
+
+  return leaveBalanceEmployees.filter((item) => {
+    const employee = item.employee || {};
+
+    const searchableText = [
+      employee.name,
+      employee.empId,
+      employee.email,
+      employee.departmentId?.departmentName,
+      employee.roleId?.roleName,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+
+    return searchableText.includes(searchText);
+  });
+}, [leaveBalanceEmployees, balanceSearch]);
 
   // =====================================================
   // SUMMARY COUNTS
@@ -481,6 +801,350 @@ const AllEmployeeLeaves = () => {
             );
           })}
         </div>
+
+                        {/* =================================================
+    EMPLOYEE LEAVE BALANCES
+================================================= */}
+
+<div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+  <div className="flex flex-col gap-2 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+<div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+  <div>
+    <h2 className="text-lg font-bold text-slate-800">
+      Employee Leave Balances
+    </h2>
+
+    <p className="text-sm text-slate-500">
+      Click a leave balance to update it. Unpaid Leave can be added month-wise.
+    </p>
+  </div>
+
+  <div className="relative w-full sm:max-w-xs">
+    <Search
+      size={18}
+      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+    />
+
+    <input
+      type="text"
+      value={balanceSearch}
+      onChange={(e) => setBalanceSearch(e.target.value)}
+      placeholder="Search employee, ID, department..."
+      className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+    />
+  </div>
+</div>
+  </div>
+
+  {balanceLoading ? (
+    <div className="flex flex-col items-center justify-center py-14">
+      <RefreshCw size={28} className="animate-spin text-indigo-600" />
+      <p className="mt-3 text-sm text-slate-500">
+        Loading employee leave balances...
+      </p>
+    </div>
+) : filteredBalanceEmployees.length === 0 ? (
+    <div className="py-14 text-center">
+      <Users size={30} className="mx-auto text-slate-300" />
+
+      <p className="mt-3 text-sm text-slate-500">
+        {balanceSearch
+          ? "No employees found matching your search."
+          : "No employee leave balances found."}
+      </p>
+    </div>
+  ) : (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[1050px] text-left">
+        <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+          <tr>
+            <th className="px-5 py-4">Employee</th>
+            <th className="px-5 py-4">Casual Leave Balance</th>
+            <th className="px-5 py-4">Sick Leave Balance</th>
+            <th className="px-5 py-4">Paid Leave Balance</th>
+            <th className="px-5 py-4">Comp-Off Balance</th>
+            <th className="px-5 py-4">Unpaid Leave</th>
+          </tr>
+        </thead>
+
+        <tbody className="divide-y divide-slate-100">
+          {filteredBalanceEmployees.map((item) => {
+            const employee = item.employee || {};
+            const balance = item.leaveBalance || {};
+
+            const normalFields = [
+              {
+                field: "casualLeave",
+                value: balance.casualLeave,
+              },
+              {
+                field: "sickLeave",
+                value: balance.sickLeave,
+              },
+              {
+                field: "paidLeave",
+                value: balance.paidLeave,
+              },
+              {
+                field: "compOff",
+                value: balance.compOff,
+              },
+            ];
+
+            const currentMonthParts = new Intl.DateTimeFormat("en-CA", {
+              timeZone: "Asia/Kolkata",
+              year: "numeric",
+              month: "2-digit",
+            }).formatToParts(new Date());
+
+            const currentMonth = Number(
+              currentMonthParts.find((part) => part.type === "month").value
+            );
+
+            const currentYear = Number(
+              currentMonthParts.find((part) => part.type === "year").value
+            );
+
+            const currentUnpaidDays = getUnpaidDays(
+              balance,
+              currentMonth,
+              currentYear
+            );
+
+            return (
+              <tr
+                key={employee._id}
+                className="transition hover:bg-slate-50"
+              >
+                {/* EMPLOYEE */}
+
+                <td className="px-5 py-4">
+                  <p className="font-semibold text-slate-800">
+                    {employee.name || "Unknown Employee"}
+                  </p>
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    ID: {employee.empId || "N/A"}
+                  </p>
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    {employee.departmentId?.departmentName || "N/A"}
+                  </p>
+                </td>
+
+                {/* NORMAL LEAVE BALANCES */}
+
+                {normalFields.map((leave) => {
+                  const isEditing =
+                    editingBalance?.employeeId === employee._id &&
+                    editingBalance?.field === leave.field;
+
+                  return (
+                    <td
+                      key={leave.field}
+                      className="px-5 py-4"
+                    >
+                      {isEditing ? (
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          autoFocus
+                          value={editBalanceValue}
+                          disabled={updatingBalance}
+                          onChange={(e) =>
+                            setEditBalanceValue(e.target.value)
+                          }
+                          onBlur={() =>
+                            handleBalanceUpdate(
+                              employee._id,
+                              leave.field,
+                              editBalanceValue
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className="w-24 rounded-lg border border-indigo-400 bg-white px-3 py-2 text-sm font-semibold text-slate-800 outline-none ring-2 ring-indigo-100"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={updatingBalance}
+                          onClick={() =>
+                            openBalanceEditor(
+                              employee._id,
+                              leave.field,
+                              leave.value
+                            )
+                          }
+                          className="group inline-flex min-w-[65px] items-center gap-2 rounded-lg border border-transparent px-3 py-2 text-sm font-bold text-slate-800 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50"
+                          title="Click to edit leave balance"
+                        >
+                          {formatDays(leave.value)}
+                          <span className="text-xs text-indigo-400 opacity-0 transition group-hover:opacity-100">
+                            Edit
+                          </span>
+                        </button>
+                      )}
+                    </td>
+                  );
+                })}
+
+                {/* UNPAID LEAVE */}
+
+                <td className="px-5 py-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (unpaidEditorEmployeeId === employee._id) {
+                        setUnpaidEditorEmployeeId(null);
+                        setUnpaidDaysInput("");
+                      } else {
+                        openUnpaidEditor(employee._id, balance);
+                      }
+                    }}
+                    className="group inline-flex items-center gap-2 rounded-lg border border-transparent px-3 py-2 text-sm font-bold text-orange-700 transition hover:border-orange-200 hover:bg-orange-50"
+                    title="Click to add unpaid leave"
+                  >
+                    {formatDays(currentUnpaidDays)}
+                    <span className="text-xs font-semibold text-orange-500">
+                      + Add
+                    </span>
+                  </button>
+
+                  {unpaidEditorEmployeeId === employee._id && (
+                    <div className="mt-3 w-72 rounded-xl border border-orange-200 bg-orange-50/60 p-3">
+                      <h4 className="text-sm font-bold text-slate-800">
+                        Add Unpaid Leave
+                      </h4>
+
+                      <p className="mt-1 text-xs text-slate-500">
+                        Select the month and year, then enter additional unpaid leave days.
+                      </p>
+
+                      <div className="mt-3 grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-slate-600">
+                            Month
+                          </label>
+
+                          <select
+                            value={selectedMonth}
+                            onChange={(e) =>
+                              handleUnpaidMonthChange(e.target.value)
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm outline-none focus:border-orange-400"
+                          >
+                            {months.map((month) => (
+                              <option
+                                key={month.value}
+                                value={month.value}
+                              >
+                                {month.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-slate-600">
+                            Year
+                          </label>
+
+                          <select
+                            value={selectedYear}
+                            onChange={(e) =>
+                              handleUnpaidYearChange(e.target.value)
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm outline-none focus:border-orange-400"
+                          >
+                            {years.map((year) => (
+                              <option key={year} value={year}>
+                                {year}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 rounded-lg border border-orange-100 bg-white p-2.5">
+                        <p className="text-xs text-slate-500">
+                          Existing Unpaid Leave
+                        </p>
+
+                        <p className="mt-1 text-lg font-bold text-orange-700">
+                          {formatDays(
+                            getUnpaidDays(
+                              balance,
+                              selectedMonth,
+                              selectedYear
+                            )
+                          )}{" "}
+                          Days
+                        </p>
+                      </div>
+
+                      <div className="mt-3">
+                        <label className="mb-1 block text-xs font-semibold text-slate-600">
+                          Additional Unpaid Leave Days
+                        </label>
+
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={unpaidDaysInput}
+                          onChange={(e) =>
+                            setUnpaidDaysInput(e.target.value)
+                          }
+                          placeholder="Enter days to add"
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+                        />
+                      </div>
+
+                      <div className="mt-3 flex gap-2">
+                        <button
+                          type="button"
+                          disabled={updatingBalance}
+                          onClick={() =>
+                            handleUnpaidLeaveUpdate(
+                              employee._id,
+                              balance
+                            )
+                          }
+                          className="flex-1 rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {updatingBalance
+                            ? "Updating..."
+                            : "Add Unpaid Leave"}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={updatingBalance}
+                          onClick={() => {
+                            setUnpaidEditorEmployeeId(null);
+                            setUnpaidDaysInput("");
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  )}
+</div>
 
         {/* =================================================
             SEARCH AND FILTERS

@@ -1,26 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  CalendarDays,
-  Clock,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  RefreshCw,
-  Eye,
-  X,
-  RotateCcw,
-  Wallet,
-  Sun,
-  Moon,
-  Users,
-  UserRound,
-  Building2,
-  FileText,
-  Send,
-  ChevronLeft,
-  ChevronRight,
-  FilePlus2,
-} from "lucide-react";
+import { CalendarDays, Clock, CheckCircle2, XCircle, AlertCircle, RefreshCw, Eye, X, RotateCcw, Wallet, Sun, Moon, Users, UserRound, Building2, FileText, Send, ChevronLeft, ChevronRight, FilePlus2, } from "lucide-react";
 import api from "../../api/axios";
 import { toast } from "react-toastify";
 
@@ -569,6 +548,10 @@ const MyLeave = () => {
   // Withdraw
   const [withdrawingId, setWithdrawingId] = useState(null);
   const [confirmLeave, setConfirmLeave] = useState(null);
+  // Approved Leave Withdrawal Request
+const [showWithdrawalForm, setShowWithdrawalForm] = useState(false);
+const [withdrawalReason, setWithdrawalReason] = useState("");
+const [submittingWithdrawal, setSubmittingWithdrawal] = useState(false);
 
   // Apply leave popup
   const [showApplyModal, setShowApplyModal] = useState(false);
@@ -1034,61 +1017,71 @@ const handleSubmitLeave = async (e) => {
   // =====================================================
   // WITHDRAW
   // =====================================================
+const handleWithdraw = async (leave, reason = "") => {
+  try {
+    setWithdrawingId(leave._id);
 
-  const handleWithdraw = async (leave) => {
-    try {
-      setWithdrawingId(leave._id);
+    const { data } = await api.patch(
+      `/leaves/${leave._id}/withdraw`,
+      leave.status === "Approved" ? { reason: reason.trim() } : {}
+    );
 
-      const { data } = await api.patch(`/leaves/${leave._id}/withdraw`);
-
-      if (data.success) {
-        toast.success(
-          data.message || "Leave request withdrawn successfully."
-        );
-
-        setConfirmLeave(null);
-
-        if (selectedLeave?._id === leave._id) {
-          setSelectedLeave((previous) => ({
-            ...previous,
-            ...data.request,
-            status: "Withdrawn",
-          }));
-        }
-
-        await Promise.all([fetchMyLeaves(false), fetchLeaveBalance()]);
-      }
-    } catch (error) {
-      console.error("Withdraw Leave Error:", error);
-
-      toast.error(
-        error.response?.data?.message || "Failed to withdraw leave request."
+    if (data.success) {
+      toast.success(
+        data.message || "Leave request withdrawn successfully."
       );
 
-      await fetchMyLeaves(false);
-    } finally {
-      setWithdrawingId(null);
+      setConfirmLeave(null);
+      setShowWithdrawalForm(false);
+      setWithdrawalReason("");
+
+      if (selectedLeave?._id === leave._id) {
+        setSelectedLeave((previous) => ({
+          ...previous,
+          ...data.request,
+        }));
+      }
+
+      await Promise.all([
+        fetchMyLeaves(false),
+        fetchLeaveBalance(),
+      ]);
     }
-  };
+  } catch (error) {
+    console.error("Withdraw Leave Error:", error);
+
+    toast.error(
+      error.response?.data?.message || "Failed to withdraw leave request."
+    );
+
+    await fetchMyLeaves(false);
+  } finally {
+    setWithdrawingId(null);
+  }
+};
 
   // =====================================================
   // DETAILS
   // =====================================================
 
-  const openMyLeaveDetails = (leave) => {
-    setSelectedLeave(leave);
-    setSelectedLeaveIsMine(true);
-  };
+const openMyLeaveDetails = (leave) => {
+  setSelectedLeave(leave);
+  setSelectedLeaveIsMine(true);
+  setShowWithdrawalForm(false);
+  setWithdrawalReason("");
+};
 
   const openEmployeeLeaveDetails = (leave) => {
     setSelectedLeave(leave);
     setSelectedLeaveIsMine(false);
   };
 
-  const closeDetails = () => {
-    setSelectedLeave(null);
-    setSelectedLeaveIsMine(false);
-  };
+const closeDetails = () => {
+  setSelectedLeave(null);
+  setSelectedLeaveIsMine(false);
+  setShowWithdrawalForm(false);
+  setWithdrawalReason("");
+};
 
   // =====================================================
   // UI
@@ -2144,6 +2137,92 @@ const handleSubmitLeave = async (e) => {
                     Withdraw This Request
                   </button>
                 )}
+                {selectedLeaveIsMine && selectedLeave.status === "Approved" && (
+  <div className="space-y-3">
+    {selectedLeave.withdrawalStatus === "Pending" ? (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+        <p className="text-sm font-semibold text-amber-800">
+          Withdrawal Request Pending
+        </p>
+
+        <p className="mt-1 text-xs text-amber-700">
+          Your withdrawal request is awaiting review.
+        </p>
+      </div>
+    ) : (
+      <>
+        {selectedLeave.withdrawalStatus === "Rejected" && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+            <p className="text-sm font-semibold text-red-700">
+              Previous Withdrawal Request Rejected
+            </p>
+
+            <p className="mt-1 text-xs text-red-600">
+              You can submit another withdrawal request with a new reason.
+            </p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setShowWithdrawalForm((previous) => !previous)}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-100"
+        >
+          <RotateCcw size={17} />
+          {showWithdrawalForm
+            ? "Cancel Withdrawal Request"
+            : "Request Leave Withdrawal"}
+        </button>
+
+        {showWithdrawalForm && (
+          <div className="space-y-3 rounded-xl border border-red-200 bg-red-50/50 p-4">
+            <div>
+              <label
+                htmlFor="withdrawalReason"
+                className="mb-2 block text-sm font-semibold text-slate-700"
+              >
+                Reason for Withdrawal <span className="text-red-500">*</span>
+              </label>
+
+              <textarea
+                id="withdrawalReason"
+                value={withdrawalReason}
+                onChange={(e) => setWithdrawalReason(e.target.value)}
+                rows={4}
+                maxLength={1000}
+                placeholder="Please explain why you want to withdraw this approved leave..."
+                className="w-full resize-y rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 outline-none focus:border-red-400 focus:ring-2 focus:ring-red-100"
+              />
+
+              <p className="mt-1 text-right text-xs text-slate-400">
+                {withdrawalReason.length}/1000
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={!withdrawalReason.trim() || submittingWithdrawal}
+              onClick={() => handleWithdraw(selectedLeave, withdrawalReason)}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {submittingWithdrawal ? (
+                <>
+                  <RefreshCw size={16} className="animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                <>
+                  <Send size={16} />
+                  Submit Withdrawal Request
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </>
+    )}
+  </div>
+)}
               </div>
             </div>
           </div>

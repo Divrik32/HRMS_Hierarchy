@@ -1,78 +1,79 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
-import { Eye, EyeOff, Mail, Lock, ShieldCheck } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import api from "../api/axios";
+import loginScene from "./loginScene";
 
-const testimonials = [
-  {
-    quote:
-      "Manage your entire workforce from one centralized platform. Keep employee information organized and accessible.",
-    name: "Employee Management",
-    role: "Centralized Workforce Management",
-    initials: "EM",
-  },
-  {
-    quote:
-      "Track employee attendance, monitor working hours and maintain accurate daily attendance records with ease.",
-    name: "Attendance Tracking",
-    role: "Smart Attendance Management",
-    initials: "AT",
-  },
-  {
-    quote:
-      "Simplify leave applications, manage approvals and keep employee leave balances organized in one place.",
-    name: "Leave Management",
-    role: "Streamlined Leave Administration",
-    initials: "LM",
-  },
-  {
-    quote:
-      "Plan projects, organize responsibilities and manage employee access with a structured project management system.",
-    name: "Project Management",
-    role: "Organized Team Collaboration",
-    initials: "PM",
-  },
-  {
-    quote:
-      "Record daily work activities, monitor productivity and simplify timesheet tracking across your organization.",
-    name: "Timesheet Management",
-    role: "Work Hours & Productivity Tracking",
-    initials: "TM",
-  },
-  {
-    quote:
-      "Manage your organizational structure, departments and employee roles with centralized workforce controls.",
-    name: "Organization Management",
-    role: "Structured HR Administration",
-    initials: "OM",
-  },
-];
+const styles = `
+@import url("https://fonts.googleapis.com/css2?family=Sora:wght@300;500&family=Manrope:wght@400;600&display=swap");
 
-const TOTAL = testimonials.length;
-// 3 copies so the carousel can loop without any visible gap
-const carouselItems = [...testimonials, ...testimonials, ...testimonials];
+.wsds{--bg:#e6ecf5;--ink:#0d2247;--mute:#4a5a7a;--line:#7f8cab;--accent:#0b5cad;--hi:#fff;--lo:#bcc6d8;color-scheme:light;display:grid;grid-template-columns:1.35fr 1fr;min-height:100vh;background:var(--bg);color:var(--ink);font:400 15px/1.5 Manrope,system-ui,sans-serif}
+.wsds *{box-sizing:border-box;margin:0}
+.wsds main{display:flex;align-items:center;justify-content:center;padding:40px 28px}
+.wsds form{width:100%;max-width:380px;padding:36px 30px;border-radius:28px;box-shadow:12px 12px 28px var(--lo),-12px -12px 28px var(--hi)}
+.wsds h1{font:500 1.7rem/1.5 Sora,sans-serif;letter-spacing:-.02em;color:var(--accent)}
+.wsds h1::after{content:"";display:block;width:56px;height:4px;margin-top:8px;border-radius:2px;background:#f7901e}
+.wsds p{color:var(--mute)}
+.wsds h1+p{margin:6px 0 32px}
+.wsds label{display:block;font-weight:600;font-size:13px}
+.wsds .field{position:relative;margin-bottom:22px}
+.wsds .input{display:block;width:100%;margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:inset 4px 4px 9px var(--lo),inset -4px -4px 9px var(--hi);color:var(--ink);font:inherit;font-size:16px;padding:12px 16px}
+.wsds .input:focus{outline:2px solid #e87500;outline-offset:2px}
+.wsds .input.pw{padding-right:68px}
+.wsds .link{background:none;border:0;color:var(--accent);padding:4px;font:600 14px Manrope,sans-serif;cursor:pointer;text-decoration:none}
+.wsds .show{position:absolute;right:10px;bottom:9px}
+.wsds .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px;font-size:14px}
+.wsds .row label{display:flex;gap:8px;align-items:center;font-weight:400}
+.wsds input[type=checkbox]{accent-color:#f7901e}
+.wsds .go{width:100%;background:#f7901e;color:#0d2247;border:0;border-radius:14px;padding:14px;font:600 14px Manrope,sans-serif;cursor:pointer;box-shadow:6px 6px 14px var(--lo),-6px -6px 14px var(--hi)}
+.wsds .go:active{box-shadow:inset 3px 3px 8px rgba(0,0,0,.35)}
+.wsds .go:disabled{opacity:.6;cursor:not-allowed}
+.wsds button:focus-visible,.wsds a:focus-visible,.wsds input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wsds .spacer{height:58px}
+.wsds .art{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:80px 0 32px;background:linear-gradient(135deg,#264e9f,#47a6c9);color:#fff;overflow:hidden}
+.wsds .scene{width:100%;max-width:1100px;transition:transform .3s ease-out}
+.wsds .scene svg{display:block;width:100%;height:auto}
+.wsds .brand{position:absolute;left:32px;top:24px;font:500 1.2rem/1.5 Sora,sans-serif;border-bottom:4px solid #f7901e;padding-bottom:4px}
+.wsds h2{font:500 clamp(1.1rem,1.8vw,1.5rem)/1.3 Sora,sans-serif;text-align:center;padding:14px 24px 0;border-top:3px solid #f7901e}
+.wsds .lamp{animation:lamp 5s ease-in-out infinite}
+.wsds .steam{opacity:0;animation:steam 2.8s ease-out infinite}
+.wsds .dust{animation:dust 9s ease-in-out infinite}
+.wsds .sheen{animation:sheen 4s ease-in-out infinite}
+@keyframes lamp{50%{opacity:.65}}
+@keyframes steam{from{opacity:0;transform:translateY(6px)}40%{opacity:.8}to{opacity:0;transform:translateY(-18px)}}
+@keyframes dust{0%,100%{opacity:0}50%{opacity:.8;transform:translate(10px,-20px)}}
+@keyframes sheen{40%,100%{transform:translateX(190px)}}
+.wsds .who{animation:3.6s ease-in-out infinite}
+.wsds .w1{animation-name:sway}.wsds .w2{animation-name:nod;animation-delay:-1s}.wsds .m1{animation-name:talk;animation-delay:-.5s}.wsds .m2{animation-name:lean;animation-delay:-2s}
+@keyframes sway{50%{transform:rotate(2deg)}}
+@keyframes nod{50%{transform:rotate(-1.8deg)}}
+@keyframes talk{30%{transform:rotate(1.8deg)}65%{transform:rotate(-1deg)}}
+@keyframes lean{50%{transform:rotate(-1.8deg) translateY(-1px)}}
+.wsds .bar{transform-box:fill-box;transform-origin:bottom;animation:grow 4s ease-in-out infinite backwards}
+@keyframes grow{0%{transform:scaleY(.08)}30%,85%{transform:scaleY(1)}100%{transform:scaleY(.08)}}
+.wsds .who{animation-duration:6s}
+.wsds .head{animation:head 7s ease-in-out infinite}.wsds .arm{animation:arm 5s ease-in-out infinite}
+.wsds .head-w2,.wsds .arm-m2{animation-delay:-2s}.wsds .head-m1,.wsds .arm-w2{animation-delay:-3.5s}.wsds .head-m2,.wsds .arm-w1{animation-delay:-1s}
+@keyframes head{0%,100%{transform:none}20%,32%{transform:rotate(5deg)}45%{transform:rotate(-1deg)}52%{transform:rotate(3deg)}70%,82%{transform:rotate(-4deg)}}
+@keyframes arm{0%,100%{transform:none}22%{transform:rotate(-7deg)}34%{transform:rotate(3deg)}46%{transform:rotate(-5deg)}65%,80%{transform:none}}
+.wsds .leaf{animation:leaf 4.5s ease-in-out infinite}
+@keyframes leaf{0%,100%{transform:rotate(-4deg)}45%{transform:rotate(6deg)}70%{transform:rotate(1deg)}}
+@media (max-width:760px){.wsds{grid-template-columns:1fr}.wsds .art{padding-top:60px}}
+@media (prefers-reduced-motion:reduce){.wsds .scene *{animation:none!important}}
+`;
 
-const CARD_WIDTH = 256; // w-64
-const CARD_GAP = 16; // mr-4
-const STEP = CARD_WIDTH + CARD_GAP;
-const SLIDE_DURATION = 700; // ms (slide animation)
-const SLIDE_INTERVAL = 3500; // ms (pause between slides)
+const sceneMarkup = { __html: loginScene };
 
 const LoginPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const sceneRef = useRef(null);
 
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState(location.state?.email || "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-
-  // Carousel state
-  const [slideIndex, setSlideIndex] = useState(0);
-  const [animate, setAnimate] = useState(true);
-  const [paused, setPaused] = useState(false);
 
   const registrationMessage = location.state?.message || "";
 
@@ -91,37 +92,6 @@ const LoginPage = () => {
       });
     }
   }, [registrationMessage, navigate, location.pathname, location.state]);
-
-  // Carousel: move one card, then wait
-  useEffect(() => {
-    if (paused) return;
-
-    const timer = setInterval(() => {
-      setSlideIndex((prev) => prev + 1);
-    }, SLIDE_INTERVAL);
-
-    return () => clearInterval(timer);
-  }, [paused]);
-
-  // Carousel: seamless loop (jump back to start without animation)
-  useEffect(() => {
-    if (slideIndex >= TOTAL) {
-      const timer = setTimeout(() => {
-        setAnimate(false);
-        setSlideIndex(0);
-      }, SLIDE_DURATION);
-
-      return () => clearTimeout(timer);
-    }
-
-    if (!animate) {
-      const frame = requestAnimationFrame(() => {
-        requestAnimationFrame(() => setAnimate(true));
-      });
-
-      return () => cancelAnimationFrame(frame);
-    }
-  }, [slideIndex, animate]);
 
   // Common Login
   const handleSubmit = async (e) => {
@@ -151,10 +121,7 @@ const LoginPage = () => {
         throw new Error(result.message || "Login failed.");
       }
 
-      // =========================================
       // SUPER ADMIN LOGIN
-      // =========================================
-
       if (result.accountType === "superadmin") {
         if (!result.superAdmin?._id) {
           throw new Error("Super Admin information is missing.");
@@ -177,10 +144,7 @@ const LoginPage = () => {
         return;
       }
 
-      // =========================================
       // EMPLOYEE LOGIN
-      // =========================================
-
       if (result.accountType === "employee") {
         const employee = result.employee;
 
@@ -237,293 +201,115 @@ const LoginPage = () => {
     }
   };
 
-  const inputClass =
-    "w-full pl-11 pr-4 py-3 rounded-xl border border-white/10 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/60 focus:border-blue-400 transition";
+  // Illustration mouse tilt effect
+  const handlePointerMove = (e) => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const r = e.currentTarget.getBoundingClientRect();
+    const a = (e.clientX - r.left) / r.width - 0.5;
+    const b = (e.clientY - r.top) / r.height - 0.5;
+
+    sceneRef.current.style.transform = `perspective(900px) rotateY(${a * 5}deg) rotateX(${-b * 4}deg) scale(1.02)`;
+  };
+
+  const handlePointerLeave = () => {
+    sceneRef.current.style.transform = "";
+  };
 
   return (
-    <div className="min-h-screen w-full bg-[#0b1426] lg:grid lg:grid-cols-2">
-      {/* ============================= */}
-      {/* LEFT HERO PANEL (desktop only) */}
-      {/* ============================= */}
-      <div className="relative hidden lg:flex flex-col justify-between overflow-hidden p-10 xl:p-14 text-white bg-[#05051a]">
-        {/* Gradient background */}
+    <div className="wsds">
+      <style>{styles}</style>
+
+      {/* LEFT ILLUSTRATION PANEL */}
+      <section
+        className="art"
+        onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
+      >
+        <div className="brand">FusionMs</div>
         <div
-          className="absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse 60% 45% at 28% 8%, rgba(255,120,40,0.95) 0%, rgba(255,150,90,0.55) 30%, transparent 70%)," +
-              "radial-gradient(ellipse 70% 40% at 90% 100%, rgba(40,80,255,0.9) 0%, transparent 70%)," +
-              "radial-gradient(ellipse 80% 40% at 40% 98%, rgba(120,110,255,0.65) 0%, transparent 70%)," +
-              "linear-gradient(180deg, #070720 0%, #0a0a2c 55%, #10104a 100%)",
-          }}
+          ref={sceneRef}
+          className="scene"
+          dangerouslySetInnerHTML={sceneMarkup}
         />
-        <div className="absolute inset-0 bg-black/10" />
+        <h2>Manage your Team through your All-in-One Solution</h2>
+      </section>
 
-        {/* Brand */}
-        <div className="relative z-10 flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-900">
-            <ShieldCheck size={20} />
-          </div>
-          <span className="text-lg font-semibold tracking-tight">
-            Login Portal
-          </span>
-        </div>
+      {/* RIGHT FORM PANEL */}
+      <main>
+        <form onSubmit={handleSubmit}>
+          <h1>Welcome Team</h1>
+          <p>Sign in to your company workspace.</p>
 
-        {/* Heading + testimonials */}
-        <div className="relative z-10 mt-16">
-          <h1 className="text-4xl xl:text-5xl font-semibold leading-tight tracking-tight">
-            Start securely.
-            <br />
-            Scale confidently.
-          </h1>
-
-          <p className="mt-5 max-w-md text-base text-white/60 leading-relaxed">
-            Authenticate quickly and securely. Designed to keep your team
-            moving while protecting every account.
-          </p>
-
-          {/* Testimonial carousel (slide, pause, slide) */}
-          <div
-            className="mt-12"
-            onMouseEnter={() => setPaused(true)}
-            onMouseLeave={() => setPaused(false)}
-          >
-            <div
-              className="-mr-10 xl:-mr-14 overflow-hidden"
-              style={{
-                WebkitMaskImage:
-                  "linear-gradient(to right, #000 0, #000 90%, transparent 100%)",
-                maskImage:
-                  "linear-gradient(to right, #000 0, #000 90%, transparent 100%)",
+          <div className="field">
+            <label htmlFor="loginEmail">Work Email</label>
+            <input
+              id="loginEmail"
+              type="email"
+              value={email}
+              onKeyDown={(e) => {
+                if (e.key === " ") {
+                  e.preventDefault();
+                }
               }}
+              onChange={(e) => {
+                setEmail(e.target.value.replace(/\s/g, ""));
+              }}
+              placeholder="you@company.com"
+              autoComplete="email"
+              required
+              className="input"
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="loginPassword">Password</label>
+            <input
+              id="loginPassword"
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+              }}
+              placeholder="Your Password Please!"
+              autoComplete="current-password"
+              required
+              className="input pw"
+            />
+            <button
+              type="button"
+              className="link show"
+              onClick={() => {
+                setShowPassword((prev) => !prev);
+              }}
+              aria-label={showPassword ? "Hide password" : "Show password"}
             >
-              <div
-                className="flex w-max"
-                style={{
-                  transform: `translateX(-${slideIndex * STEP}px)`,
-                  transition: animate
-                    ? `transform ${SLIDE_DURATION}ms cubic-bezier(0.65, 0, 0.35, 1)`
-                    : "none",
-                }}
-              >
-                {carouselItems.map((t, i) => (
-                  <div
-                    key={`${t.name}-${i}`}
-                    aria-hidden={i >= TOTAL ? "true" : undefined}
-                    className="mr-4 flex h-56 w-64 shrink-0 flex-col justify-between rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-md"
-                  >
-                    <p className="text-sm leading-relaxed text-white/90">
-                      “{t.quote}”
-                    </p>
-
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold">
-                          {t.name}
-                        </p>
-                        <p className="truncate text-xs text-white/60">
-                          {t.role}
-                        </p>
-                      </div>
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/20 text-xs font-semibold">
-                        {t.initials}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Dots */}
-            <div className="mt-5 flex items-center gap-2">
-              {testimonials.map((t, i) => (
-                <button
-                  key={t.name}
-                  type="button"
-                  onClick={() => {
-                    setAnimate(true);
-                    setSlideIndex(i);
-                  }}
-                  aria-label={`Show testimonial ${i + 1}`}
-                  className={`h-1.5 rounded-full transition-all duration-300 ${
-                    slideIndex % TOTAL === i
-                      ? "w-6 bg-white"
-                      : "w-1.5 bg-white/35 hover:bg-white/60"
-                  }`}
-                />
-              ))}
-            </div>
+              {showPassword ? "Hide" : "Show"}
+            </button>
           </div>
-        </div>
 
-        {/* Footer */}
-        <div className="relative z-10 mt-12 text-center">
-          <p className="text-sm text-white/70">
-            Trusted by growing businesses
-          </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-sm font-semibold text-white/50">
-            <span>Linear</span>
-            <span>Vercel</span>
-            <span>Notion</span>
-            <span>Stripe</span>
-            <span>Framer</span>
-            <span>GitHub</span>
+          <div className="row">
+            <label>
+              <input type="checkbox" /> Keep me signed in
+            </label>
+            <Link
+              to="/forgot-password"
+              state={{
+                email: email.trim().toLowerCase(),
+              }}
+              className="link"
+            >
+              Forgot password?
+            </Link>
           </div>
-          <p className="mt-8 text-xs text-white/40 text-left">
-            © {new Date().getFullYear()} Login Portal, Inc. All rights
-            reserved.
-          </p>
-        </div>
 
-        {/* Divider between panels */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 z-20 w-px bg-gradient-to-b from-white/5 via-white/30 to-white/5" />
-        <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 bg-gradient-to-l from-black/40 to-transparent" />
-      </div>
+          <button type="submit" disabled={loading} className="go">
+            {loading ? "Signing In..." : "Sign in"}
+          </button>
 
-      {/* ============================= */}
-      {/* RIGHT FORM PANEL (dark theme) */}
-      {/* ============================= */}
-      <div className="relative flex min-h-screen flex-col overflow-hidden bg-[#0e1a33] text-white lg:shadow-[-24px_0_60px_-20px_rgba(0,0,0,0.6)]">
-        {/* Soft glow background (kept light on purpose for easy reading) */}
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse 55% 40% at 30% 18%, rgba(34,211,238,0.22) 0%, transparent 70%)," +
-              "radial-gradient(ellipse 70% 40% at 85% 100%, rgba(37,99,235,0.30) 0%, transparent 70%)," +
-              "linear-gradient(180deg, #11203f 0%, #0e1a33 100%)",
-          }}
-        />
-
-        {/* Left edge highlight for clear separation */}
-        <div className="pointer-events-none absolute inset-y-0 left-0 z-10 hidden w-px bg-white/20 lg:block" />
-
-        {/* Mobile brand */}
-        <div className="relative z-10 flex items-center gap-3 px-6 pt-6 lg:hidden">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-900">
-            <ShieldCheck size={20} />
-          </div>
-          <span className="text-lg font-semibold tracking-tight">
-            Login Portal
-          </span>
-        </div>
-
-        <div className="relative z-10 flex flex-1 items-center justify-center px-6 py-10 sm:px-10">
-          <div className="w-full max-w-sm">
-            {/* Heading */}
-            <div className="mb-8">
-              <h2 className="text-4xl font-bold tracking-tight">Sign in</h2>
-<p className="mt-4 text-sm leading-relaxed text-slate-300">
-  Sign in using your registered account credentials to
-  securely access your workspace.
-</p>
-            </div>
-
-            {/* Login Form */}
-            <form onSubmit={handleSubmit}>
-              {/* Email */}
-              <div className="mb-5">
-                <label
-                  htmlFor="loginEmail"
-                  className="mb-2 block text-sm font-medium text-slate-100"
-                >
-                  Official Email Address
-                </label>
-
-                <div className="relative">
-                  <Mail
-                    size={16}
-                    className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500"
-                  />
-
-                  <input
-                    id="loginEmail"
-                    type="email"
-                    value={email}
-                    onKeyDown={(e) => {
-                      if (e.key === " ") {
-                        e.preventDefault();
-                      }
-                    }}
-                    onChange={(e) => {
-                      setEmail(e.target.value.replace(/\s/g, ""));
-                    }}
-                    placeholder="Enter your email address"
-                    autoComplete="email"
-                    required
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-
-              {/* Password */}
-              <div className="mb-3">
-                <label
-                  htmlFor="loginPassword"
-                  className="mb-2 block text-sm font-medium text-slate-100"
-                >
-                  Account Password
-                </label>
-
-                <div className="relative">
-                  <Lock
-                    size={16}
-                    className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500"
-                  />
-
-                  <input
-                    id="loginPassword"
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                    }}
-                    placeholder="Enter your password"
-                    autoComplete="current-password"
-                    required
-                    className={`${inputClass} pr-14`}
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowPassword((prev) => !prev);
-                    }}
-                    className="absolute right-0 top-1/2 flex h-7 w-12 -translate-y-1/2 items-center justify-center border-l border-slate-200 text-slate-500 transition hover:text-slate-900"
-                    aria-label={
-                      showPassword ? "Hide password" : "Show password"
-                    }
-                  >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Forgot Password */}
-              <div className="mb-8 text-right">
-                <Link
-                  to="/forgot-password"
-                  state={{
-                    email: email.trim().toLowerCase(),
-                  }}
-                  className="text-sm font-medium text-cyan-300 transition hover:text-cyan-200 hover:underline"
-                >
-                  Forgot Password?
-                </Link>
-              </div>
-
-              {/* Submit */}
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-900/40 transition duration-200 hover:bg-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-400/40 disabled:cursor-not-allowed disabled:bg-blue-500/50"
-              >
-                {loading ? "Signing In..." : "Sign In"}
-              </button>
-            </form>
-          </div>
-        </div>
-      </div>
+          <div className="spacer" />
+        </form>
+      </main>
     </div>
   );
 };

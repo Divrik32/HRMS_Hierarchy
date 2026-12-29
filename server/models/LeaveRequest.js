@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 
 const leaveRequestSchema = new mongoose.Schema(
@@ -141,6 +140,24 @@ documents: [
       default: "Pending",
       index: true,
     },
+
+
+    // =================================================
+// WITHDRAWAL REQUEST INFORMATION
+// =================================================
+
+withdrawalReasons: [
+  {
+    type: String,
+    trim: true,
+  },
+],
+
+withdrawalStatus: {
+  type: String,
+  enum: ["Pending", "Accepted", "Rejected"],
+  default: undefined,
+},
 
     // =================================================
     // BALANCE TRACKING

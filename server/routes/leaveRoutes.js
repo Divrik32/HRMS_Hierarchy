@@ -17,6 +17,10 @@ import {
   getMyLeaveBalance,
   getCompanyCurrentYearLeaveSummary,
   getAllEmployeeLeaveBalances,
+  getAllEmployeeLeaveBalancesForSuperAdmin,
+  updateEmployeeLeaveBalance,
+  acceptWithdrawalRequest,
+  rejectWithdrawalRequest,
 } from "../controllers/leaveController.js";
 
 import employeeAuth from "../middleware/employeeAuth.js";
@@ -282,6 +286,33 @@ router.get(
   "/company/:companyId/current-year-summary",
   superAdminCompanyAuth,
   getCompanyCurrentYearLeaveSummary
+);
+
+router.get(
+  "/super-admin/all-employee-leave-balances",
+  superAdminCompanyAuth,
+  getAllEmployeeLeaveBalancesForSuperAdmin
+);
+router.put(
+  "/update-employee-leave-balance",
+  superAdminCompanyAuth,
+  updateEmployeeLeaveBalance
+);
+
+// =====================================================
+// EMPLOYEE — WITHDRAWAL REQUEST APPROVAL / REJECTION
+// =====================================================
+
+router.patch(
+  "/:leaveRequestId/withdrawal/accept",
+  employeeAuth,
+  acceptWithdrawalRequest
+);
+
+router.patch(
+  "/:leaveRequestId/withdrawal/reject",
+  employeeAuth,
+  rejectWithdrawalRequest
 );
 
 export default router;

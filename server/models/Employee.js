@@ -220,6 +220,29 @@ phone: {
       ref: "Role",
       required: true,
     },
+    employmentType: {
+  type: String,
+  enum: ["Permanent", "Daily Wages", "Trainee", "Contractual"],
+  trim: true,
+},
+
+employeeLocation: {
+  type: String,
+  trim: true,
+  default: "",
+},
+
+    ipAddress: {
+  type: String,
+  trim: true,
+  default: "",
+},
+
+macAddress: {
+  type: String,
+  trim: true,
+  default: "",
+},
 
     status: {
       type: String,

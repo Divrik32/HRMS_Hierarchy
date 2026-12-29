@@ -1175,6 +1175,49 @@ const AllEmployeeLeaveReportsForHR = () => {
   const [selectedMonth, setSelectedMonth] = useState(today.slice(5, 7));
   const [selectedYear, setSelectedYear] = useState(String(currentYear));
   const [selectedPeopleIds, setSelectedPeopleIds] = useState([]);
+  const [withdrawalActionLoading, setWithdrawalActionLoading] = useState(null);
+
+const withdrawalRequests = useMemo(
+  () =>
+    requests.filter(
+      (request) =>
+        request.status === "Approved" &&
+        request.withdrawalStatus === "Pending"
+    ),
+  [requests]
+);
+
+const handleWithdrawalDecision = async (leaveRequestId, action) => {
+  try {
+    setWithdrawalActionLoading(leaveRequestId);
+
+    const { data } = await api.patch(
+      `${LEAVE_API}/${leaveRequestId}/withdrawal/${action}`
+    );
+
+    if (data.success) {
+      toast.success(
+        data.message ||
+          `Withdrawal request ${action === "approve" ? "accepted" : "rejected"} successfully.`
+      );
+
+      setRequests((previous) =>
+        previous.map((request) =>
+          request._id === leaveRequestId
+            ? { ...request, ...data.request }
+            : request
+        )
+      );
+    }
+  } catch (error) {
+    toast.error(
+      error.response?.data?.message ||
+        "Failed to process withdrawal request."
+    );
+  } finally {
+    setWithdrawalActionLoading(null);
+  }
+};
 
   const selectedLeave = useMemo(
     () => requests.find((req) => req._id === selectedId) || null,
@@ -1574,8 +1617,83 @@ const AllEmployeeLeaveReportsForHR = () => {
           )}
         </div>
 
-        {/* Yearly summary */}
-        <YearlyLeaveSummary summary={summary} loading={summaryLoading} />
+{/* Yearly summary + Withdrawal Requests */}
+<div className="min-w-0 space-y-5">
+
+  <YearlyLeaveSummary
+    summary={summary}
+    loading={summaryLoading}
+  />
+
+  {/* WITHDRAWAL REQUESTS */}
+  <div className="min-w-0 self-start rounded-2xl border border-orange-200 bg-white p-5 sm:p-6">
+    <div className="mb-4 flex items-center justify-between">
+      <h3 className="text-base font-bold text-slate-900">
+        Withdrawal Requests
+      </h3>
+
+      <span className="rounded-full bg-orange-100 px-3 py-1 text-sm font-semibold text-orange-700">
+        {withdrawalRequests.length}
+      </span>
+    </div>
+
+    {withdrawalRequests.length === 0 ? (
+      <p className="py-5 text-center text-sm text-slate-500">
+        No pending withdrawal requests.
+      </p>
+    ) : (
+      <div className="space-y-4">
+        {withdrawalRequests.map((request) => {
+          const employee = request.employeeId || {};
+          const isLoading = withdrawalActionLoading === request._id;
+
+          return (
+            <div key={request._id} className="rounded-xl border border-slate-200 p-4">
+              <div className="mb-3">
+                <p className="font-semibold text-slate-900">
+                  {employee.name || "Unknown Employee"}
+                </p>
+                <p className="mt-1 text-sm text-slate-500">
+                  {getLeaveCategory(request)} · {getRangeLabel(request)}
+                </p>
+              </div>
+
+              <div className="mb-4 rounded-lg bg-orange-50 p-3">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-orange-800">
+                  Withdrawal Reason
+                </p>
+<p className="text-sm text-slate-700">
+  {request.withdrawalReasons?.at(-1) || "No reason provided."}
+</p>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => handleWithdrawalDecision(request._id, "accept")}
+                  className="flex-1 rounded-lg bg-green-600 px-3 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
+                >
+                  {isLoading ? "Processing..." : "Accept"}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => handleWithdrawalDecision(request._id, "reject")}
+                  className="flex-1 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                >
+                  Reject
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )}
+  </div>
+</div>
+        
       </div>
 
       {/* Details popup */}

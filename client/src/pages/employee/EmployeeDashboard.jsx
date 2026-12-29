@@ -111,6 +111,7 @@ const Header = ({ employee }) => {
   const [seconds, setSeconds] = useState(0);
   const [attendance, setAttendance] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [hasFullDayLeave, setHasFullDayLeave] = useState(false);
   const dispatch = useDispatch();
 
 const companyId =
@@ -162,26 +163,71 @@ const completedTimesheetDrafts = useSelector((state) =>
     }
   };
 
-  useEffect(() => {
+  // =====================================================
+// CHECK TODAY'S APPROVED FULL DAY LEAVE
+// =====================================================
+
+const fetchTodayLeave = async () => {
+  try {
+    const response = await api.get("/leaves/my-requests");
+
+    const requests = Array.isArray(response.data.requests)
+      ? response.data.requests
+      : [];
+
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    const hasLeave = requests.some((request) => {
+      if (request.status !== "Approved") return false;
+
+      return request.leaveDates?.some((leave) => {
+        if (leave.dayType !== "Full Day") return false;
+
+        const leaveDate = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date(leave.date));
+
+        return leaveDate === today;
+      });
+    });
+
+    setHasFullDayLeave(hasLeave);
+  } catch (error) {
+    console.error(
+      "Today Leave Fetch Error:",
+      error.response?.data || error.message
+    );
+  }
+};
+
+useEffect(() => {
+  fetchAttendance();
+  fetchTodayLeave();
+
+  const handleAttendanceUpdate = () => {
     fetchAttendance();
+  };
 
-    // EmployeeAttendance থেকে attendance change হলে refresh
-    const handleAttendanceUpdate = () => {
-      fetchAttendance();
-    };
+  window.addEventListener(
+    "employee-attendance-updated",
+    handleAttendanceUpdate
+  );
 
-    window.addEventListener(
+  return () => {
+    window.removeEventListener(
       "employee-attendance-updated",
       handleAttendanceUpdate
     );
-
-    return () => {
-      window.removeEventListener(
-        "employee-attendance-updated",
-        handleAttendanceUpdate
-      );
-    };
-  }, []);
+  };
+}, []);
 
   const isCheckedIn = Boolean(attendance?.checkIn);
   const isCheckedOut = Boolean(attendance?.checkOut);
@@ -233,30 +279,38 @@ const completedTimesheetDrafts = useSelector((state) =>
     window.dispatchEvent(new Event("employee-attendance-updated"));
   };
 
-  const handleStartDay = async () => {
-    if (actionLoading || running || isCheckedOut) return;
+const handleStartDay = async () => {
+  if (actionLoading || running || isCheckedOut) return;
 
-    try {
-      setActionLoading(true);
+  // Check approved full-day leave
+  if (hasFullDayLeave) {
+    window.alert(
+      "You are on leave today. You cannot start your day."
+    );
+    return;
+  }
 
-      const response = await api.post("/attendance/check-in");
+  try {
+    setActionLoading(true);
 
-      if (!response.data.success) {
-        throw new Error(response.data.message || "Unable to check in.");
-      }
+    const response = await api.post("/attendance/check-in");
 
-      toast.success(response.data.message || "Check-in successful.");
-
-      await fetchAttendance();
-      notifyAttendanceUpdate();
-    } catch (error) {
-      toast.error(
-        error.response?.data?.message || error.message || "Check-in failed."
-      );
-    } finally {
-      setActionLoading(false);
+    if (!response.data.success) {
+      throw new Error(response.data.message || "Unable to check in.");
     }
-  };
+
+    toast.success(response.data.message || "Check-in successful.");
+
+    await fetchAttendance();
+    notifyAttendanceUpdate();
+  } catch (error) {
+    toast.error(
+      error.response?.data?.message || error.message || "Check-in failed."
+    );
+  } finally {
+    setActionLoading(false);
+  }
+};
 
 const handleEndDay = () => {
   if (actionLoading || !running) return;

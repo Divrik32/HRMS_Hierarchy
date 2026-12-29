@@ -1,4 +1,3 @@
-
 import express from "express";
 import multer from "multer";
 import fs from "fs";
@@ -381,6 +380,5 @@ router.delete(
   superAdminAuth,
   deleteEmployee
 );
-
 
 export default router;
