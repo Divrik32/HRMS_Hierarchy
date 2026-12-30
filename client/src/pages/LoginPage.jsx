@@ -12,7 +12,7 @@ const styles = `
 .wsds *{box-sizing:border-box;margin:0}
 .wsds main{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 28px}
 .wsds form{width:100%;max-width:380px;padding:36px 30px;border-radius:28px;box-shadow:12px 12px 28px var(--lo),-12px -12px 28px var(--hi)}
-.wsds h1{font:500 1.7rem/1.5 Sora,sans-serif;letter-spacing:-.02em;color:var(--accent)}
+.wsds h1{font:500 1.7rem/normal Sora,sans-serif;letter-spacing:-.02em;color:var(--accent)}
 .wsds h1::after{content:"";display:block;width:56px;height:4px;margin-top:8px;border-radius:2px;background:#f7901e}
 .wsds p{color:var(--mute)}
 .wsds h1+p{margin:6px 0 32px}
@@ -35,7 +35,7 @@ const styles = `
 .wsds .art{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:80px 0 32px;background:linear-gradient(135deg,#264e9f,#47a6c9);color:#fff;overflow:hidden}
 .wsds .scene{width:100%;max-width:1100px;transition:transform .3s ease-out}
 .wsds .scene svg{display:block;width:100%;height:auto}
-.wsds .brand{position:absolute;left:32px;top:24px;font:500 1.2rem/1.5 Sora,sans-serif;border-bottom:4px solid #f7901e;padding-bottom:4px}
+.wsds .brand{position:absolute;left:32px;top:24px;font:500 1.2rem/normal Sora,sans-serif;border-bottom:4px solid #f7901e;padding-bottom:4px}
 .wsds h2{font:500 clamp(1.1rem,1.8vw,1.5rem)/1.3 Sora,sans-serif;text-align:center;padding:14px 24px 0;border-top:3px solid #f7901e}
 .wsds .lamp{animation:lamp 5s ease-in-out infinite}
 .wsds .steam{opacity:0;animation:steam 2.8s ease-out infinite}
