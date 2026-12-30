@@ -10,7 +10,7 @@ const styles = `
 
 .wsds{--bg:#e6ecf5;--ink:#0d2247;--mute:#4a5a7a;--line:#7f8cab;--accent:#0b5cad;--hi:#fff;--lo:#bcc6d8;color-scheme:light;display:grid;grid-template-columns:1.35fr 1fr;min-height:100vh;background:var(--bg);color:var(--ink);font:400 15px/1.5 Manrope,system-ui,sans-serif}
 .wsds *{box-sizing:border-box;margin:0}
-.wsds main{display:flex;align-items:center;justify-content:center;padding:40px 28px}
+.wsds main{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 28px}
 .wsds form{width:100%;max-width:380px;padding:36px 30px;border-radius:28px;box-shadow:12px 12px 28px var(--lo),-12px -12px 28px var(--hi)}
 .wsds h1{font:500 1.7rem/1.5 Sora,sans-serif;letter-spacing:-.02em;color:var(--accent)}
 .wsds h1::after{content:"";display:block;width:56px;height:4px;margin-top:8px;border-radius:2px;background:#f7901e}
@@ -31,6 +31,7 @@ const styles = `
 .wsds .go:disabled{opacity:.6;cursor:not-allowed}
 .wsds button:focus-visible,.wsds a:focus-visible,.wsds input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .wsds .spacer{height:58px}
+.wsds .copyright{margin-top:28px;font-size:12px;text-align:center}
 .wsds .art{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:80px 0 32px;background:linear-gradient(135deg,#264e9f,#47a6c9);color:#fff;overflow:hidden}
 .wsds .scene{width:100%;max-width:1100px;transition:transform .3s ease-out}
 .wsds .scene svg{display:block;width:100%;height:auto}
@@ -309,6 +310,10 @@ const LoginPage = () => {
 
           <div className="spacer" />
         </form>
+
+        <p className="copyright">
+          Copyright © Work Science Digital Solution Pvt. Ltd. 2027
+        </p>
       </main>
     </div>
   );
