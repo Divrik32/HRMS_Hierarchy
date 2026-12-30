@@ -227,16 +227,19 @@ export const getAllProjects = async (req, res) => {
   try {
     let companyId;
 
-    if (req.user?.role === "employee") {
-      companyId = req.user.companyId;
-    } else if (req.user?.role === "superadmin") {
-      companyId = req.companyId;
-    } else {
-      return res.status(403).json({
-        success: false,
-        message: "Access denied.",
-      });
-    }
+if (req.user?.role === "employee") {
+  companyId = req.user.companyId;
+} else if (
+  req.user?.role === "superadmin" ||
+  req.user?.role === "admin"
+) {
+  companyId = req.companyId;
+} else {
+  return res.status(403).json({
+    success: false,
+    message: "Access denied.",
+  });
+}
 
     if (!companyId || !isValidId(companyId)) {
       return res.status(400).json({

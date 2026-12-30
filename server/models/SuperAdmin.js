@@ -27,6 +27,19 @@ const superAdminSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+        // SUPER ADMIN / COMPANY ADMIN
+    role: {
+      type: String,
+      enum: ["superadmin", "admin"],
+      default: "superadmin",
+    },
+
+    // Admin হলে নির্দিষ্ট Company থাকবে
+    companyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Company",
+      default: null,
+    },
     
     profilePic: {
       type: String,

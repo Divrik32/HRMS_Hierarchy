@@ -66,6 +66,7 @@ import UpdateProfileRequestForHR from "./pages/employee/UpdateProfileRequestForH
 import HRAllEmployeesAttendance from "./pages/employee/HRAllEmployeesAttendance";
 import MyAttendance from "./pages/employee/MyAttendance";
 import TaskManager from "./pages/employee/TaskManager";
+import RegisterCompanyAdmin from "./pages/superAdmin/RegisterCompanyAdmin";
 
 const router = createBrowserRouter([
   // =====================================================
@@ -112,6 +113,10 @@ const router = createBrowserRouter([
       {
         path: "create-company",
         element: <CreateCompany />,
+      },
+      {
+        path: "create-company-admin",
+        element: <RegisterCompanyAdmin />,
       },
       {
         path: "profile",

@@ -1,20 +1,25 @@
+
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import SuperAdmin from "../models/SuperAdmin.js";
 
 // =========================================
-// SUPER ADMIN + COMPANY AUTHENTICATION
+// SUPER ADMIN + COMPANY ADMIN AUTHENTICATION
 // =========================================
+
 const superAdminCompanyAuth = async (req, res, next) => {
   try {
     const superAdminToken = req.cookies?.superAdminToken;
     const companyToken = req.cookies?.companyToken;
 
-    // Super Admin token required
+    // =========================================
+    // SUPER ADMIN / COMPANY ADMIN TOKEN
+    // =========================================
+
     if (!superAdminToken) {
       return res.status(401).json({
         success: false,
-        message: "Super Admin authentication required.",
+        message: "Authentication required.",
       });
     }
 
@@ -28,84 +33,105 @@ const superAdminCompanyAuth = async (req, res, next) => {
     } catch {
       return res.status(401).json({
         success: false,
-        message: "Super Admin session is invalid or expired.",
+        message: "Session is invalid or expired.",
       });
     }
 
     if (
-      decodedSuperAdmin?.role !== "superadmin" ||
+      !["superadmin", "admin"].includes(decodedSuperAdmin?.role) ||
       !mongoose.Types.ObjectId.isValid(decodedSuperAdmin.id)
     ) {
       return res.status(401).json({
         success: false,
-        message: "Invalid Super Admin authentication.",
+        message: "Invalid authentication.",
       });
     }
 
-    // Verify Super Admin account
-    const superAdmin = await SuperAdmin.findById(
+    // =========================================
+    // VERIFY ACCOUNT FROM DATABASE
+    // =========================================
+
+    const account = await SuperAdmin.findById(
       decodedSuperAdmin.id
-    ).select("_id superAdminId name email");
+    ).select("_id superAdminId name email role companyId");
 
-    if (!superAdmin) {
+    if (!account || account.role !== decodedSuperAdmin.role) {
       return res.status(401).json({
         success: false,
-        message: "Super Admin account not found.",
+        message: "Account authentication failed.",
       });
     }
 
-    // Company token required
-    if (!companyToken) {
-      return res.status(401).json({
-        success: false,
-        message: "Please login to a company first.",
-      });
+    // =========================================
+    // COMPANY ADMIN AUTHENTICATION
+    // =========================================
+
+    if (account.role === "admin") {
+      if (!account.companyId) {
+        return res.status(403).json({
+          success: false,
+          message: "No company is assigned to this Admin account.",
+        });
+      }
+
+      if (!companyToken) {
+        return res.status(401).json({
+          success: false,
+          message: "Company authentication required.",
+        });
+      }
+
+      let decodedCompany;
+
+      try {
+        decodedCompany = jwt.verify(
+          companyToken,
+          process.env.JWT_SECRET
+        );
+      } catch {
+        return res.status(401).json({
+          success: false,
+          message: "Company session is invalid or expired.",
+        });
+      }
+
+      if (
+        decodedCompany?.role !== "company" ||
+        !mongoose.Types.ObjectId.isValid(decodedCompany.id) ||
+        decodedCompany.id !== account.companyId.toString()
+      ) {
+        return res.status(401).json({
+          success: false,
+          message: "Invalid company authentication.",
+        });
+      }
+
+      req.companyId = account.companyId.toString();
     }
 
-    let decodedCompany;
+    // =========================================
+    // SET AUTHENTICATED USER
+    // =========================================
 
-    try {
-      decodedCompany = jwt.verify(
-        companyToken,
-        process.env.JWT_SECRET
-      );
-    } catch {
-      return res.status(401).json({
-        success: false,
-        message: "Company session is invalid or expired.",
-      });
-    }
-
-    if (
-      decodedCompany?.role !== "company" ||
-      !mongoose.Types.ObjectId.isValid(decodedCompany.id)
-    ) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid company authentication.",
-      });
-    }
-
-    // Set authenticated Super Admin
     req.user = {
-      id: superAdmin._id.toString(),
-      superAdminId: superAdmin.superAdminId,
-      name: superAdmin.name,
-      email: superAdmin.email,
-      role: "superadmin",
+      id: account._id.toString(),
+      superAdminId: account.superAdminId,
+      name: account.name,
+      email: account.email,
+      role: account.role,
+      ...(account.role === "admin" && {
+        companyId: account.companyId.toString(),
+      }),
     };
 
-    // Set selected company ID
-    req.companyId = decodedCompany.id.toString();
-
     return next();
+
   } catch (error) {
-    console.error("Super Admin + Company Auth Error:", error);
+    console.error("Super Admin + Company Admin Auth Error:", error);
 
     return res.status(500).json({
       success: false,
-      message:
-        "Internal server error during Super Admin and Company authentication.",
+      message: "Internal server error during authentication.",
     });
   }
 };

@@ -6,6 +6,8 @@ import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { randomInt } from "crypto";
 import { isValidPhoneNumber } from "libphonenumber-js";
+import SuperAdmin from "../models/SuperAdmin.js";
+import mongoose from "mongoose";
 
 // Create Company
 export const createCompany = async (req, res) => {
@@ -312,17 +314,95 @@ const company = await Company.findOne({
 // Company Logout
 export const logoutCompany = async (req, res) => {
   try {
-    res.clearCookie("companyToken", {
+    const token = req.cookies?.superAdminToken;
+
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+    }
+
+    // =========================================
+    // VERIFY JWT TOKEN
+    // =========================================
+
+    let decoded;
+
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch {
+      return res.status(401).json({
+        success: false,
+        message: "Session is invalid or expired.",
+      });
+    }
+
+    if (
+      !mongoose.Types.ObjectId.isValid(decoded?.id) ||
+      !["superadmin", "admin"].includes(decoded?.role)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid authentication.",
+      });
+    }
+
+    // =========================================
+    // FETCH ACCOUNT AND VERIFY ROLE
+    // =========================================
+
+    const account = await SuperAdmin.findById(decoded.id).select(
+      "_id role"
+    );
+
+    if (!account || account.role !== decoded.role) {
+      return res.status(401).json({
+        success: false,
+        message: "Account authentication failed.",
+      });
+    }
+
+    // =========================================
+    // COOKIE OPTIONS
+    // =========================================
+
+    const cookieOptions = {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite:
         process.env.NODE_ENV === "production" ? "none" : "lax",
-    });
+    };
 
-    return res.status(200).json({
-      success: true,
-      message: "Company logged out successfully.",
-    });
+    // =========================================
+    // SUPER ADMIN: COMPANY LOGOUT
+    // =========================================
+
+    if (account.role === "superadmin") {
+      res.clearCookie("companyToken", cookieOptions);
+
+      return res.status(200).json({
+        success: true,
+        message: "Company logout successful.",
+        accountType: "superadmin",
+      });
+    }
+
+    // =========================================
+    // COMPANY ADMIN: COMPLETE LOGOUT
+    // =========================================
+
+    if (account.role === "admin") {
+      res.clearCookie("companyToken", cookieOptions);
+      res.clearCookie("superAdminToken", cookieOptions);
+
+      return res.status(200).json({
+        success: true,
+        message: "Company Admin logout successful.",
+        accountType: "admin",
+      });
+    }
+
   } catch (error) {
     console.error("Company Logout Error:", error);
 

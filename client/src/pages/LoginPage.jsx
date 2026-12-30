@@ -60,7 +60,14 @@ const styles = `
 @keyframes arm{0%,100%{transform:none}22%{transform:rotate(-7deg)}34%{transform:rotate(3deg)}46%{transform:rotate(-5deg)}65%,80%{transform:none}}
 .wsds .leaf{animation:leaf 4.5s ease-in-out infinite}
 @keyframes leaf{0%,100%{transform:rotate(-4deg)}45%{transform:rotate(6deg)}70%{transform:rotate(1deg)}}
-@media (max-width:760px){.wsds{grid-template-columns:1fr}.wsds .art{padding-top:60px}}
+@media (max-width:760px), (max-width:950px) and (max-height:500px){
+  .wsds{grid-template-columns:1fr;min-height:100dvh}
+  .wsds .art{display:none}
+  .wsds main{padding:28px 20px}
+  .wsds form{padding:30px 22px}
+  .wsds .spacer{display:none}
+  .wsds .row{flex-wrap:wrap;gap:8px}
+}
 @media (prefers-reduced-motion:reduce){.wsds .scene *{animation:none!important}}
 `;
 
@@ -95,112 +102,154 @@ const LoginPage = () => {
   }, [registrationMessage, navigate, location.pathname, location.state]);
 
   // Common Login
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  
+const handleSubmit = async (e) => {
+  e.preventDefault();
 
-    if (!email.trim() || !password) {
-      toast.error("Please enter your email and password.");
+  if (!email.trim() || !password) {
+    toast.error("Please enter your email and password.");
+    return;
+  }
+
+  if (loading) return;
+
+  setLoading(true);
+
+  const toastId = toast.loading("Signing in...");
+
+  try {
+    // Common Authentication API
+    const response = await api.post("/auth/login", {
+      email: email.trim().toLowerCase(),
+      password,
+    });
+
+    const result = response.data;
+
+    if (!result.success) {
+      throw new Error(result.message || "Login failed.");
+    }
+
+    // =========================================
+    // SUPER ADMIN LOGIN (EXISTING FUNCTIONALITY)
+    // =========================================
+    if (result.accountType === "superadmin") {
+      if (!result.superAdmin?._id) {
+        throw new Error("Super Admin information is missing.");
+      }
+
+      toast.update(toastId, {
+        render: "Super Admin login successful.",
+        type: "success",
+        isLoading: false,
+        autoClose: 2000,
+      });
+
+      navigate("/super-admin/dashboard", {
+        replace: true,
+        state: {
+          superAdmin: result.superAdmin,
+        },
+      });
+
       return;
     }
 
-    if (loading) return;
+    // =========================================
+    // COMPANY ADMIN LOGIN
+    // =========================================
+    if (result.accountType === "admin") {
+      const admin = result.admin;
 
-    setLoading(true);
-
-    const toastId = toast.loading("Signing in...");
-
-    try {
-      // Common Authentication API
-      const response = await api.post("/auth/login", {
-        email: email.trim().toLowerCase(),
-        password,
-      });
-
-      const result = response.data;
-
-      if (!result.success) {
-        throw new Error(result.message || "Login failed.");
+      if (!admin?._id || !admin?.companyId) {
+        throw new Error("Company Admin information is missing.");
       }
 
-      // SUPER ADMIN LOGIN
-      if (result.accountType === "superadmin") {
-        if (!result.superAdmin?._id) {
-          throw new Error("Super Admin information is missing.");
-        }
+      const companyId =
+        typeof admin.companyId === "object"
+          ? admin.companyId._id
+          : admin.companyId;
 
-        toast.update(toastId, {
-          render: "Super Admin login successful.",
-          type: "success",
-          isLoading: false,
-          autoClose: 2000,
-        });
-
-        navigate("/super-admin/dashboard", {
-          replace: true,
-          state: {
-            superAdmin: result.superAdmin,
-          },
-        });
-
-        return;
+      if (!companyId) {
+        throw new Error("Invalid company information.");
       }
 
-      // EMPLOYEE LOGIN
-      if (result.accountType === "employee") {
-        const employee = result.employee;
-
-        if (!employee?._id) {
-          throw new Error("Employee information is missing.");
-        }
-
-        if (!employee.companyId) {
-          throw new Error(
-            "Employee login succeeded, but company information is missing."
-          );
-        }
-
-        const companyId =
-          typeof employee.companyId === "object"
-            ? employee.companyId._id
-            : employee.companyId;
-
-        if (!companyId) {
-          throw new Error("Invalid employee company information.");
-        }
-
-        toast.update(toastId, {
-          render: "Employee login successful.",
-          type: "success",
-          isLoading: false,
-          autoClose: 2000,
-        });
-
-        navigate(`/employee/${employee._id}/dashboard`, {
-          replace: true,
-          state: {
-            employee,
-          },
-        });
-
-        return;
-      }
-
-      // Unknown account type
-      throw new Error("Invalid account type received from server.");
-    } catch (err) {
       toast.update(toastId, {
-        render:
-          err.response?.data?.message ||
-          err.message ||
-          "Unable to connect to the server.",
-        type: "error",
+        render: "Company Admin login successful.",
+        type: "success",
         isLoading: false,
-        autoClose: 4000,
+        autoClose: 2000,
       });
-    } finally {
-      setLoading(false);
+
+      navigate(`/company/${companyId}/dashboard`, {
+        replace: true,
+        state: {
+          admin,
+        },
+      });
+
+      return;
     }
-  };
+
+    // =========================================
+    // EMPLOYEE LOGIN (EXISTING FUNCTIONALITY)
+    // =========================================
+    if (result.accountType === "employee") {
+      const employee = result.employee;
+
+      if (!employee?._id) {
+        throw new Error("Employee information is missing.");
+      }
+
+      if (!employee.companyId) {
+        throw new Error(
+          "Employee login succeeded, but company information is missing."
+        );
+      }
+
+      const companyId =
+        typeof employee.companyId === "object"
+          ? employee.companyId._id
+          : employee.companyId;
+
+      if (!companyId) {
+        throw new Error("Invalid employee company information.");
+      }
+
+      toast.update(toastId, {
+        render: "Employee login successful.",
+        type: "success",
+        isLoading: false,
+        autoClose: 2000,
+      });
+
+      navigate(`/employee/${employee._id}/dashboard`, {
+        replace: true,
+        state: {
+          employee,
+        },
+      });
+
+      return;
+    }
+
+    // Unknown account type
+    throw new Error("Invalid account type received from server.");
+  } catch (err) {
+    toast.update(toastId, {
+      render:
+        err.response?.data?.message ||
+        err.message ||
+        "Unable to connect to the server.",
+      type: "error",
+      isLoading: false,
+      autoClose: 4000,
+    });
+  } finally {
+    setLoading(false);
+  }
+};
+
 
   // Illustration mouse tilt effect
   const handlePointerMove = (e) => {

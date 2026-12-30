@@ -68,19 +68,29 @@ const CompanyLayout = () => {
     }
   }, [companyId, navigate]);
 
-  const handleLogout = useCallback(async () => {
-    try {
-      await api.post("/companies/logout");
-    } catch (error) {
-      console.error(
-        "Company logout error:",
-        error.response?.data || error.message
-      );
-    } finally {
-      setCompany(null);
-      navigate("/super-admin/dashboard", { replace: true });
+const handleLogout = useCallback(async () => {
+  try {
+    const response = await api.post("/companies/logout");
+    const result = response.data;
+
+    if (!result.success) {
+      throw new Error(result.message || "Logout failed.");
     }
-  }, [navigate]);
+
+    setCompany(null);
+
+    if (result.accountType === "superadmin") {
+      navigate("/super-admin/dashboard", { replace: true });
+    } else if (result.accountType === "admin") {
+      navigate("/login", { replace: true });
+    }
+  } catch (error) {
+    console.error(
+      "Company logout error:",
+      error.response?.data || error.message
+    );
+  }
+}, [navigate]);
 
   useEffect(() => {
     loadCompany();

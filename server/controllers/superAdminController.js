@@ -4,6 +4,8 @@ import SuperAdmin from "../models/SuperAdmin.js";
 import sendEmail from "../utils/sendEmail.js";
 import fs from "fs/promises";
 import path from "path";
+import Company from "../models/Company.js";
+import mongoose from "mongoose";
 
 // Create Super Admin
 export const createSuperAdmin = async (req, res) => {
@@ -64,7 +66,6 @@ export const createSuperAdmin = async (req, res) => {
     });
   }
 };
-
 
 // Super Admin Login
 export const loginSuperAdmin = async (req, res) => {
@@ -603,6 +604,97 @@ export const deleteSuperAdmin = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to delete Super Admin",
+      error: error.message,
+    });
+  }
+};
+
+// =================================================
+// CREATE COMPANY ADMIN
+// =================================================
+
+export const createCompanyAdmin = async (req, res) => {
+  try {
+    const { superAdminId, name, email, password, companyId } = req.body;
+
+    // Required fields validation
+    if (!superAdminId || !name || !email || !password || !companyId) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Admin ID, name, email, password and company are required",
+      });
+    }
+
+    // Validate Company ID
+    if (!mongoose.Types.ObjectId.isValid(companyId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid Company ID",
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedAdminId = superAdminId.trim();
+
+    // Check existing Admin ID or Email
+    const existingAdmin = await SuperAdmin.findOne({
+      $or: [
+        { superAdminId: normalizedAdminId },
+        { email: normalizedEmail },
+      ],
+    });
+
+    if (existingAdmin) {
+      return res.status(400).json({
+        success: false,
+        message: "Admin ID or email already exists",
+      });
+    }
+
+    // Check whether Company exists
+    const company = await Company.findById(companyId);
+
+    if (!company) {
+      return res.status(404).json({
+        success: false,
+        message: "Company not found",
+      });
+    }
+
+    // Hash password
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    // Create Company Admin
+    const companyAdmin = await SuperAdmin.create({
+      superAdminId: normalizedAdminId,
+      name: name.trim(),
+      email: normalizedEmail,
+      password: hashedPassword,
+      role: "admin",
+      companyId: company._id,
+      profilePic: req.file ? req.file.filename : "",
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Company Admin created successfully",
+      companyAdmin: {
+        _id: companyAdmin._id,
+        superAdminId: companyAdmin.superAdminId,
+        name: companyAdmin.name,
+        email: companyAdmin.email,
+        role: companyAdmin.role,
+        companyId: companyAdmin.companyId,
+        profilePic: companyAdmin.profilePic,
+      },
+    });
+  } catch (error) {
+    console.error("Create Company Admin Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to create Company Admin",
       error: error.message,
     });
   }

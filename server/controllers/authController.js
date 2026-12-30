@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import SuperAdmin from "../models/SuperAdmin.js";
 import Employee from "../models/Employee.js";
 import sendEmail from "../utils/sendEmail.js";
+import Company from "../models/Company.js";
 
 // =========================================
 // COMMON HELPERS
@@ -22,6 +23,7 @@ const findAccountByEmail = async (email) => {
 
   if (!normalizedEmail) return null;
 
+  // First check SuperAdmin Model
   const superAdmin = await SuperAdmin.findOne({
     email: normalizedEmail,
   });
@@ -30,9 +32,11 @@ const findAccountByEmail = async (email) => {
     return {
       account: superAdmin,
       type: "superadmin",
+      role: superAdmin.role,
     };
   }
 
+  // Then check Employee Model
   const employee = await Employee.findOne({
     email: normalizedEmail,
   });
@@ -41,6 +45,7 @@ const findAccountByEmail = async (email) => {
     return {
       account: employee,
       type: "employee",
+      role: "employee",
     };
   }
 
@@ -95,15 +100,22 @@ export const login = async (req, res) => {
       });
     }
 
-    const { account, type } = result;
+    const { account, type, role } = result;
 
-    // Employee active status check
+    // =========================================
+    // EMPLOYEE ACTIVE STATUS
+    // =========================================
+
     if (type === "employee" && account.status !== "active") {
       return res.status(403).json({
         success: false,
         message: "Employee account is inactive",
       });
     }
+
+    // =========================================
+    // PASSWORD VALIDATION
+    // =========================================
 
     const isPasswordValid = await bcrypt.compare(
       password,
@@ -117,41 +129,35 @@ export const login = async (req, res) => {
       });
     }
 
-    // Generate role-specific JWT
-    const tokenPayload =
-      type === "superadmin"
-        ? {
-            id: account._id,
-            superAdminId: account.superAdminId,
-            role: "superadmin",
-          }
-        : {
-            id: account._id,
-            role: "employee",
-            companyId: account.companyId,
-          };
+    // =========================================
+    // COOKIE OPTIONS
+    // =========================================
 
-    const token = jwt.sign(
-      tokenPayload,
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
-    const cookieName =
-      type === "superadmin"
-        ? "superAdminToken"
-        : "employeeToken";
-
-    res.cookie(cookieName, token, {
+    const cookieOptions = {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite:
         process.env.NODE_ENV === "production" ? "none" : "lax",
       maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+    };
 
-    // Super Admin response
-    if (type === "superadmin") {
+    // =========================================
+    // SUPER ADMIN LOGIN
+    // =========================================
+
+    if (type === "superadmin" && role === "superadmin") {
+      const token = jwt.sign(
+        {
+          id: account._id,
+          superAdminId: account.superAdminId,
+          role: "superadmin",
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      res.cookie("superAdminToken", token, cookieOptions);
+
       return res.status(200).json({
         success: true,
         message: "Super Admin login successful",
@@ -161,29 +167,124 @@ export const login = async (req, res) => {
           superAdminId: account.superAdminId,
           name: account.name,
           email: account.email,
+          role: account.role,
+          profilePic: account.profilePic,
         },
       });
     }
 
-    // Employee response
-    return res.status(200).json({
-      success: true,
-      message: "Employee login successful",
-      accountType: "employee",
-      employee: {
-        _id: account._id,
-        name: account.name,
-        empId: account.empId,
-        profilePic: account.profilePic,
-        phone: account.phone,
-        email: account.email,
-        gender: account.gender,
-        companyId: account.companyId,
-        departmentId: account.departmentId,
-        roleId: account.roleId,
-        status: account.status,
-      },
+    // =========================================
+    // COMPANY ADMIN LOGIN
+    // =========================================
+
+    if (type === "superadmin" && role === "admin") {
+      if (!account.companyId) {
+        return res.status(403).json({
+          success: false,
+          message: "No company is assigned to this Admin account",
+        });
+      }
+
+      const company = await Company.findById(account.companyId).select(
+        "_id companyName status"
+      );
+
+      if (!company) {
+        return res.status(404).json({
+          success: false,
+          message: "Assigned company not found",
+        });
+      }
+
+      if (company.status !== "active") {
+        return res.status(403).json({
+          success: false,
+          message: "Assigned company is inactive",
+        });
+      }
+
+      const adminToken = jwt.sign(
+        {
+          id: account._id,
+          superAdminId: account.superAdminId,
+          role: "admin",
+          companyId: company._id.toString(),
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      const companyToken = jwt.sign(
+        {
+          id: company._id,
+          role: "company",
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      res.cookie("superAdminToken", adminToken, cookieOptions);
+      res.cookie("companyToken", companyToken, cookieOptions);
+
+      return res.status(200).json({
+        success: true,
+        message: "Company Admin login successful",
+        accountType: "admin",
+        admin: {
+          _id: account._id,
+          superAdminId: account.superAdminId,
+          name: account.name,
+          email: account.email,
+          role: account.role,
+          profilePic: account.profilePic,
+          companyId: company._id,
+          companyName: company.companyName,
+        },
+      });
+    }
+
+    // =========================================
+    // EMPLOYEE LOGIN
+    // =========================================
+
+    if (type === "employee" && role === "employee") {
+      const employeeToken = jwt.sign(
+        {
+          id: account._id,
+          role: "employee",
+          companyId: account.companyId,
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      res.cookie("employeeToken", employeeToken, cookieOptions);
+
+      return res.status(200).json({
+        success: true,
+        message: "Employee login successful",
+        accountType: "employee",
+        employee: {
+          _id: account._id,
+          name: account.name,
+          empId: account.empId,
+          profilePic: account.profilePic,
+          phone: account.phone,
+          email: account.email,
+          gender: account.gender,
+          companyId: account.companyId,
+          departmentId: account.departmentId,
+          roleId: account.roleId,
+          status: account.status,
+        },
+      });
+    }
+
+    return res.status(403).json({
+      success: false,
+      message: "Invalid account role",
     });
+
   } catch (error) {
     console.error("Common Login Error:", error);
 
@@ -447,8 +548,7 @@ export const resendOtp = async (req, res) => {
 
     const otp = generateOtp();
 
-const AccountModel =
-  type === "superadmin" ? SuperAdmin : Employee;
+const AccountModel = type === "superadmin" ? SuperAdmin : Employee;
 
 await AccountModel.updateOne(
   { _id: account._id },

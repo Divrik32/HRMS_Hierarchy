@@ -182,6 +182,11 @@ const Sidebar = ({
       path: "/super-admin/create-company",
       icon: Building2,
     },
+    companyAdmin: {
+      label: "Register Company Admin",
+      path: "/super-admin/create-company-admin",
+      icon: ShieldCheck,
+    },
     profile: {
       label: "My Profile",
       path: "/super-admin/profile",
@@ -315,6 +320,7 @@ const Sidebar = ({
           <nav aria-label="Main menu" className="space-y-1">
             {renderDirectLink(directLinks.dashboard)}
             {renderDirectLink(directLinks.register)}
+            {renderDirectLink(directLinks.companyAdmin)}
 
             {/* Company Directory */}
             <div>

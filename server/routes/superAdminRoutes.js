@@ -14,6 +14,7 @@ import {
   verifyOtp,
   resetPassword,
   resendOtp,
+  createCompanyAdmin,
 } from "../controllers/superAdminController.js";
 
 import superAdminAuth from "../middleware/superAdminAuth.js";
@@ -76,5 +77,6 @@ router.post("/logout", superAdminAuth, logoutSuperAdmin);
 router.get("/profile", superAdminAuth, getSuperAdminProfile);
 router.put("/update", upload.single("profilePic"), superAdminAuth, updateSuperAdmin);
 router.delete("/delete", superAdminAuth, deleteSuperAdmin);
+router.post("/create-company-admin", superAdminAuth, upload.single("profilePic"), createCompanyAdmin);
 
 export default router;
