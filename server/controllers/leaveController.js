@@ -2091,6 +2091,81 @@ export const getSuperAdminPendingCompOffRequests = async (
   }
 };
 
+export const getAllCompanyEmployeeLeavesForSuperAdmin = async (
+  req,
+  res
+) => {
+  try {
+    if (!["superadmin", "admin"].includes(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Admin or Super Admin access required",
+      });
+    }
+
+    const companyId = req.companyId;
+
+    if (!companyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Company ID is required",
+      });
+    }
+
+    const requests = await LeaveRequest.find({
+      companyId,
+    })
+      .populate({
+        path: "employeeId",
+        select: "name empId email roleId departmentId",
+        populate: [
+          {
+            path: "roleId",
+            select: "roleName parentRoleId",
+          },
+          {
+            path: "departmentId",
+            select: "departmentName",
+          },
+        ],
+      })
+      .populate("approvedBy", "name empId")
+      .populate("approvedBySuperAdmin", "name email")
+      .populate("rejectedBy", "name empId")
+      .populate("rejectedBySuperAdmin", "name email")
+      .sort({ createdAt: -1 });
+
+    const formattedRequests = requests.map((request) => {
+      const requestData = request.toObject();
+
+      if (
+        !requestData.leaveType &&
+        requestData.isUnpaidLeave === true
+      ) {
+        requestData.leaveType = "Unpaid Leave";
+      }
+
+      return requestData;
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: formattedRequests.length,
+      requests: formattedRequests,
+    });
+  } catch (error) {
+    console.error(
+      "Get All Company Employee Leaves For Admin/Super Admin Error:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch company employee leave records",
+      error: error.message,
+    });
+  }
+};
 export const getAllEmployeeLeaves = async (req, res) => {
   try {
     const employee = await Employee.findOne({
@@ -2180,7 +2255,6 @@ export const getAllEmployeeLeaves = async (req, res) => {
     });
   }
 };
-
 export const getAllEmployeeLeaveBalances = async (req, res) => {
   try {
     const companyId = req.user?.companyId;
@@ -2209,7 +2283,11 @@ export const getAllEmployeeLeaveBalances = async (req, res) => {
     const balances = await LeaveBalance.find({
       companyId,
       employeeId: { $in: employeeIds },
-    }).lean();
+    })
+      .select(
+        "companyId employeeId casualLeave sickLeave paidLeave compOff extraLeaveTaken unpaidLeavesByMonth accrualHistory lastAccrualMonth"
+      )
+      .lean();
 
     const balanceMap = new Map(
       balances.map((balance) => [
@@ -2240,82 +2318,70 @@ export const getAllEmployeeLeaveBalances = async (req, res) => {
   }
 };
 
-export const getAllCompanyEmployeeLeavesForSuperAdmin = async (
-  req,
-  res
-) => {
+export const getAllEmployeeLeaveBalancesForSuperAdmin = async (req, res) => {
   try {
-    if (req.user?.role !== "superadmin") {
-      return res.status(403).json({
-        success: false,
-        message: "Super Admin access required",
-      });
-    }
-
     const companyId = req.companyId;
 
     if (!companyId) {
       return res.status(400).json({
         success: false,
-        message: "Company ID is required",
+        message: "Company ID is required.",
       });
     }
 
-    const requests = await LeaveRequest.find({
+    const employees = await Employee.find({
       companyId,
     })
-      .populate({
-        path: "employeeId",
-        select: "name empId email roleId departmentId",
-        populate: [
-          {
-            path: "roleId",
-            select: "roleName parentRoleId",
-          },
-          {
-            path: "departmentId",
-            select: "departmentName",
-          },
-        ],
-      })
-      .populate("approvedBy", "name empId")
-      .populate("approvedBySuperAdmin", "name email")
-      .populate("rejectedBy", "name empId")
-      .populate("rejectedBySuperAdmin", "name email")
-      .sort({ createdAt: -1 });
+      .select("name empId email roleId departmentId")
+      .populate("roleId", "roleName")
+      .populate("departmentId", "departmentName")
+      .sort({ name: 1 })
+      .lean();
 
-    const formattedRequests = requests.map((request) => {
-      const requestData = request.toObject();
+    const employeeIds = employees.map(
+      (employee) => employee._id
+    );
 
-      if (
-        !requestData.leaveType &&
-        requestData.isUnpaidLeave === true
-      ) {
-        requestData.leaveType = "Unpaid Leave";
-      }
+    const balances = await LeaveBalance.find({
+      companyId,
+      employeeId: { $in: employeeIds },
+    }).lean();
 
-      return requestData;
-    });
+    const balanceMap = new Map(
+      balances.map((balance) => [
+        balance.employeeId.toString(),
+        balance,
+      ])
+    );
+
+    const result = employees.map((employee) => ({
+      employee,
+      leaveBalance:
+        balanceMap.get(employee._id.toString()) || {
+          casualLeave: 0,
+          sickLeave: 0,
+          paidLeave: 0,
+          compOff: 0,
+          extraLeaveTaken: 0,
+          unpaidLeavesByMonth: [],
+        },
+    }));
 
     return res.status(200).json({
       success: true,
-      count: formattedRequests.length,
-      requests: formattedRequests,
+      count: result.length,
+      employees: result,
     });
   } catch (error) {
-    console.error(
-      "Get All Company Employee Leaves For Super Admin Error:",
-      error
-    );
+    console.error("Get All Employee Leave Balances Error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Failed to fetch company employee leave records",
+      message: "Failed to fetch employee leave balances.",
       error: error.message,
     });
   }
 };
-
 export const getMyLeaveBalance = async (req, res) => {
   try {
     const employeeId = req.user?.id;
@@ -2496,77 +2562,13 @@ export const getCompanyCurrentYearLeaveSummary = async (req, res) => {
   }
 };
 
-export const getAllEmployeeLeaveBalancesForSuperAdmin = async (req, res) => {
-  try {
-    const companyId = req.companyId;
-
-    if (!companyId) {
-      return res.status(400).json({
-        success: false,
-        message: "Company ID is required.",
-      });
-    }
-
-    const employees = await Employee.find({
-      companyId,
-    })
-      .select("name empId email roleId departmentId")
-      .populate("roleId", "roleName")
-      .populate("departmentId", "departmentName")
-      .sort({ name: 1 })
-      .lean();
-
-    const employeeIds = employees.map(
-      (employee) => employee._id
-    );
-
-    const balances = await LeaveBalance.find({
-      companyId,
-      employeeId: { $in: employeeIds },
-    }).lean();
-
-    const balanceMap = new Map(
-      balances.map((balance) => [
-        balance.employeeId.toString(),
-        balance,
-      ])
-    );
-
-    const result = employees.map((employee) => ({
-      employee,
-      leaveBalance:
-        balanceMap.get(employee._id.toString()) || {
-          casualLeave: 0,
-          sickLeave: 0,
-          paidLeave: 0,
-          compOff: 0,
-          extraLeaveTaken: 0,
-          unpaidLeavesByMonth: [],
-        },
-    }));
-
-    return res.status(200).json({
-      success: true,
-      count: result.length,
-      employees: result,
-    });
-  } catch (error) {
-    console.error("Get All Employee Leave Balances Error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to fetch employee leave balances.",
-      error: error.message,
-    });
-  }
-};
 export const updateEmployeeLeaveBalance = async (req, res) => {
   try {
-    // Verify Super Admin
-    if (req.user?.role !== "superadmin") {
+    // Verify Admin or Super Admin
+    if (!["superadmin", "admin"].includes(req.user?.role)) {
       return res.status(403).json({
         success: false,
-        message: "Only Super Admin can update leave balances.",
+        message: "Only Admin or Super Admin can update leave balances.",
       });
     }
 
@@ -2606,11 +2608,11 @@ export const updateEmployeeLeaveBalance = async (req, res) => {
       value === null ||
       value === "" ||
       !Number.isFinite(numericValue) ||
-      numericValue < 0
+      numericValue === 0
     ) {
       return res.status(400).json({
         success: false,
-        message: "Leave balance must be a valid non-negative number.",
+        message: "Leave balance must be a valid non-zero number.",
       });
     }
 
@@ -2637,6 +2639,13 @@ export const updateEmployeeLeaveBalance = async (req, res) => {
 
     // Update normal leave balance fields
     if (allowedFields.includes(field)) {
+      if (numericValue < 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Leave balance cannot be negative.",
+        });
+      }
+
       leaveBalance[field] = numericValue;
     }
 
@@ -2669,20 +2678,29 @@ export const updateEmployeeLeaveBalance = async (req, res) => {
         (item) => item.month === month
       );
 
-if (existingMonth) {
-  existingMonth.days += numericValue;
-} else {
-  leaveBalance.unpaidLeavesByMonth.push({
-    month,
-    days: numericValue,
-  });
-}
+      const currentDays = existingMonth?.days || 0;
+      const updatedDays = currentDays + numericValue;
 
-// Update current month's unpaid leave usage only.
-if (month === currentMonth) {
-  leaveBalance.extraLeaveTaken =
-    (leaveBalance.extraLeaveTaken || 0) + numericValue;
-}
+      // Add or deduct unpaid leave
+      if (existingMonth) {
+        existingMonth.days = updatedDays;
+      } else {
+        leaveBalance.unpaidLeavesByMonth.push({
+          month,
+          days: numericValue,
+        });
+      }
+
+      // Update current month's unpaid leave usage only
+      if (month === currentMonth) {
+        const updatedExtraLeaveTaken =
+          (leaveBalance.extraLeaveTaken || 0) + numericValue;
+
+        leaveBalance.extraLeaveTaken = Math.max(
+          0,
+          updatedExtraLeaveTaken
+        );
+      }
     } else {
       return res.status(400).json({
         success: false,

@@ -32,8 +32,6 @@ import {
   getSuperAdminProjectOverview,
   getTimesheetProjects,
 } from "../controllers/projectController.js";
-
-import superAdminAuth from "../middleware/superAdminAuth.js";
 import employeeOrSuperAdminAuth from "../middleware/employeeOrSuperAdminAuth.js";
 import employeeAuth from "../middleware/employeeAuth.js";
 import superAdminCompanyAuth from "../middleware/superAdminCompanyAuth.js";
@@ -44,53 +42,53 @@ const router = express.Router();
 // SUPER ADMIN — EXISTING ROUTES
 // =====================================================
 
-router.post("/", superAdminAuth, createProject);
-router.get("/", superAdminAuth, getAllProjects);
+router.post("/",superAdminCompanyAuth, createProject);
+router.get("/",superAdminCompanyAuth, getAllProjects);
 router.get("/emp", employeeAuth, getAllProjects);
 
-router.put("/:projectId/root-roles", superAdminAuth, assignRootRoles);
+router.put("/:projectId/root-roles",superAdminCompanyAuth, assignRootRoles);
 
 // Super Admin access grant/revoke — keep before dynamic :roleId route
 router.post(
   "/:projectId/access/super-admin",
-  superAdminAuth,
+ superAdminCompanyAuth,
   grantProjectAccessBySuperAdmin
 );
 
 router.delete(
   "/:projectId/access/:employeeId/super-admin",
-  superAdminAuth,
+ superAdminCompanyAuth,
   revokeProjectAccessBySuperAdmin
 );
 
-router.post("/:projectId/modules", superAdminAuth, addProjectModule);
+router.post("/:projectId/modules",superAdminCompanyAuth, addProjectModule);
 
 router.put(
   "/:projectId/modules/:moduleId",
-  superAdminAuth,
+ superAdminCompanyAuth,
   updateProjectModule
 );
 
 router.delete(
   "/:projectId/modules/:moduleId",
-  superAdminAuth,
+ superAdminCompanyAuth,
   deleteProjectModule
 );
 
-router.put("/:projectId", superAdminAuth, updateProject);
-router.delete("/:projectId", superAdminAuth, deleteProject);
+router.put("/:projectId",superAdminCompanyAuth, updateProject);
+router.delete("/:projectId",superAdminCompanyAuth, deleteProject);
 
-router.get("/deleted", superAdminAuth, getDeletedProjects);
+router.get("/deleted",superAdminCompanyAuth, getDeletedProjects);
 
 router.post(
   "/deleted/:deletedProjectId/restore",
-  superAdminAuth,
+ superAdminCompanyAuth,
   restoreDeletedProject
 );
 
 router.delete(
   "/deleted/:deletedProjectId/permanent",
-  superAdminAuth,
+ superAdminCompanyAuth,
   permanentlyDeleteProject
 );
 

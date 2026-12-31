@@ -1,9 +1,9 @@
+
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import Employee from "../models/Employee.js";
 import SuperAdmin from "../models/SuperAdmin.js";
 
-// Super Admin + Company OR Employee Authentication
 const employeeOrSuperAdminAuth = async (req, res, next) => {
   try {
     const superAdminToken = req.cookies?.superAdminToken;
@@ -11,51 +11,50 @@ const employeeOrSuperAdminAuth = async (req, res, next) => {
     const employeeToken = req.cookies?.employeeToken;
 
     // =========================================
-    // 1. SUPER ADMIN + COMPANY AUTHENTICATION
-    // Super Admin and Company tokens are required
+    // 1. ADMIN / SUPER ADMIN AUTHENTICATION
     // =========================================
     if (superAdminToken) {
-      let decodedSuperAdmin;
+      let decodedUser;
 
       try {
-        decodedSuperAdmin = jwt.verify(
+        decodedUser = jwt.verify(
           superAdminToken,
           process.env.JWT_SECRET
         );
       } catch {
         return res.status(401).json({
           success: false,
-          message: "Super Admin session is invalid or expired.",
+          message: "Admin session is invalid or expired.",
         });
       }
 
+      const role = decodedUser?.role;
+
       if (
-        decodedSuperAdmin?.role !== "superadmin" ||
-        !mongoose.Types.ObjectId.isValid(decodedSuperAdmin.id)
+        !["superadmin", "admin"].includes(role) ||
+        !mongoose.Types.ObjectId.isValid(decodedUser.id)
       ) {
         return res.status(401).json({
           success: false,
-          message: "Invalid Super Admin authentication.",
+          message: "Invalid Admin authentication.",
         });
       }
 
-      const superAdmin = await SuperAdmin.findById(
-        decodedSuperAdmin.id
-      ).select("_id superAdminId name email");
+      const admin = await SuperAdmin.findById(
+        decodedUser.id
+      ).select("_id superAdminId name email role companyId");
 
-      if (!superAdmin) {
+      if (!admin || admin.role !== role) {
         return res.status(401).json({
           success: false,
-          message: "Super Admin account not found.",
+          message: "Admin account not found or role mismatch.",
         });
       }
 
-      // Super Admin must also log in to/select a company.
       if (!companyToken) {
         return res.status(401).json({
           success: false,
-          message:
-            "Please login to a company to access its workspace.",
+          message: "Please select a company to access its workspace.",
         });
       }
 
@@ -83,15 +82,26 @@ const employeeOrSuperAdminAuth = async (req, res, next) => {
         });
       }
 
+      // Admin can access only their assigned company.
+      if (
+        role === "admin" &&
+        String(admin.companyId) !== String(decodedCompany.id)
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "You are not authorized to access this company.",
+        });
+      }
+
       req.user = {
-        id: superAdmin._id.toString(),
-        superAdminId: superAdmin.superAdminId,
-        name: superAdmin.name,
-        email: superAdmin.email,
-        role: "superadmin",
+        id: admin._id.toString(),
+        superAdminId: admin.superAdminId,
+        name: admin.name,
+        email: admin.email,
+        role,
+        companyId: decodedCompany.id.toString(),
       };
 
-      // Selected company belongs to the Super Admin's current session.
       req.companyId = decodedCompany.id.toString();
 
       return next();
@@ -99,8 +109,6 @@ const employeeOrSuperAdminAuth = async (req, res, next) => {
 
     // =========================================
     // 2. EMPLOYEE AUTHENTICATION
-    // Employee token alone is sufficient.
-    // Company token is NOT required.
     // =========================================
     if (employeeToken) {
       let decodedEmployee;
@@ -165,21 +173,16 @@ const employeeOrSuperAdminAuth = async (req, res, next) => {
         role: "employee",
       };
 
-      // Employee authentication ends here.
-      // No companyToken is needed.
       return next();
     }
 
-    // =========================================
-    // 3. NO VALID AUTHENTICATION TOKEN
-    // =========================================
     return res.status(401).json({
       success: false,
-      message:
-        "Authentication required. Login as Super Admin and select a company, or login as an Employee.",
+      message: "Authentication required.",
     });
+
   } catch (error) {
-    console.error("Employee or Super Admin Auth Error:", error);
+    console.error("Employee or Admin Auth Error:", error);
 
     return res.status(500).json({
       success: false,

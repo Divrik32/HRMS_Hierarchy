@@ -31,8 +31,9 @@ const toKey = (y, m) => `${y}-${String(m).padStart(2, "0")}`;
 
 const getUnpaidDays = (balance, month, year) => {
   const key = toKey(year, month);
-  if (key === toKey(...currentYM())) return Number(balance?.extraLeaveTaken || 0);
-  return Number(balance?.unpaidLeavesByMonth?.find((i) => i.month === key)?.days || 0);
+  return Number(
+    balance?.unpaidLeavesByMonth?.find((i) => i.month === key)?.days ?? 0
+  );
 };
 
 const getBreakdown = (l) => {
@@ -340,10 +341,13 @@ function LeaveBalanceCard({
                   <span className="text-sm text-slate-600">Existing unpaid leave</span>
                   <b className="text-xl text-orange-700">{formatDays(getUnpaidDays(active.leaveBalance, selectedMonth, selectedYear))} days</b>
                 </div>
-                <label className="block text-xs font-semibold text-slate-600">
-                  Days to add
-                  <input type="number" min="0" step="0.5" autoFocus value={unpaidDaysInput} onChange={(e) => setUnpaidDaysInput(e.target.value)} placeholder="Enter days" className={`${field} mt-1 w-full`} />
-                </label>
+<label className="block text-xs font-semibold text-slate-600">
+  Days to add / deduct
+  <input type="number" step="0.5" autoFocus value={unpaidDaysInput} onChange={(e) => setUnpaidDaysInput(e.target.value)} placeholder="e.g. 3.5 or -3.5" className={`${field} mt-1 w-full`} />
+  <span className="mt-1 block text-[11px] font-normal text-slate-500">
+    Positive value adds unpaid leave; negative value deducts unpaid leave.
+  </span>
+</label>
                 <div className="flex justify-end gap-2">
                   <button type="button" onClick={closeUnpaid} className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700">Cancel</button>
                   <button type="button" onClick={() => handleUnpaidLeaveUpdate(active.employee._id, active.leaveBalance || {})} className="rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-60">
@@ -557,8 +561,8 @@ export default function AllEmployeeLeaves() {
   const handleBalanceUpdate = async (employeeId, field, input) => {
     if (!employeeId || !field) return;
     const value = Number(input);
-    if (input === "" || !Number.isFinite(value) || value < 0) {
-      toast.error("Please enter a valid non-negative number.");
+    if (input === "" || !Number.isFinite(value)) {
+      toast.error("Please enter a valid number.");
       return;
     }
     await saveToServer({ employeeId, field, value }, "Leave balance updated successfully.", "Failed to update leave balance.");
@@ -576,10 +580,10 @@ export default function AllEmployeeLeaves() {
 
   const handleUnpaidLeaveUpdate = async (employeeId, balance) => {
     const value = Number(unpaidDaysInput);
-    if (unpaidDaysInput === "" || !Number.isFinite(value) || value <= 0) {
-      toast.error("Please enter a valid number of unpaid leave days to add.");
-      return;
-    }
+    if (unpaidDaysInput === "" || !Number.isFinite(value) || value === 0) {
+  toast.error("Please enter a valid non-zero number of unpaid leave days.");
+  return;
+}
     const existing = getUnpaidDays(balance, selectedMonth, selectedYear);
     const period = `${months[selectedMonth - 1].label} ${selectedYear}`;
     setConfirming(true);
@@ -587,9 +591,10 @@ export default function AllEmployeeLeaves() {
     setConfirming(false);
     if (!ok) return;
     const saved = await saveToServer(
-      { employeeId, field: "unpaidLeavesByMonth", month: toKey(selectedYear, selectedMonth), value },
-      "Unpaid leave added successfully.", "Failed to add unpaid leave."
-    );
+  { employeeId, field: "unpaidLeavesByMonth", month: toKey(selectedYear, selectedMonth), value },
+  value > 0 ? "Unpaid leave added successfully." : "Unpaid leave deducted successfully.",
+  "Failed to update unpaid leave."
+);
     if (saved) {
       setUnpaidEditorEmployeeId(null);
       setUnpaidDaysInput("");

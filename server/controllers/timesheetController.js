@@ -181,12 +181,15 @@ const isSuperAdmin = (req) =>
   req.user?.role === "superadmin" ||
   req.user?.role === "Super Admin";
 
+const isAdminOrSuperAdmin = (req) =>
+  ["superadmin", "Super Admin", "admin"].includes(req.user?.role);
+
 const isEmployee = (req) =>
   req.user?.role === "employee";
 
 const getCompanyId = (req) =>
-  isSuperAdmin(req)
-    ? req.params.companyId || req.companyId
+  isAdminOrSuperAdmin(req)
+    ? req.companyId || req.params?.companyId
     : req.user?.companyId;
 
 const getAuthenticatedEmployee = async (req, companyId) => {
@@ -262,7 +265,7 @@ const calculateTaskTime = (timesheet) => {
 
 export const getCompanyEmployeesForTimesheet = async (req, res) => {
   try {
-    const companyId = req.user?.companyId;
+    const companyId = getCompanyId(req);
 
     if (!isValidObjectId(companyId)) {
       return res.status(400).json({
@@ -302,7 +305,7 @@ export const getCompanyEmployeesForTimesheet = async (req, res) => {
 
 export const getProjectsForTimesheet = async (req, res) => {
   try {
-    const companyId = req.user?.companyId;
+    const companyId = getCompanyId(req);
 
     if (!isValidObjectId(companyId)) {
       return res.status(400).json({
@@ -541,7 +544,7 @@ export const createTimesheet = async (req, res) => {
 
 export const getTimesheetsByCompany = async (req, res) => {
   try {
-    if (!isSuperAdmin(req) && !isEmployee(req)) {
+    if (!isAdminOrSuperAdmin(req) && !isEmployee(req)) {
       return res.status(403).json({
         success: false,
         message: "You are not authorized to view timesheets.",
@@ -1048,7 +1051,7 @@ export const auditTimesheet = async (req, res) => {
 
 export const getDailyEfficiencyGraph = async (req, res) => {
   try {
-    if (!isSuperAdmin(req) && !isEmployee(req)) {
+    if (!isAdminOrSuperAdmin(req) && !isEmployee(req)) {
       return res.status(403).json({
         success: false,
         message: "You are not authorized to view the efficiency graph.",
@@ -1325,10 +1328,10 @@ export const getMyTimesheets = async (req, res) => {
 
 export const getCompanyTimesheets = async (req, res) => {
   try {
-    if (!isSuperAdmin(req)) {
+    if (!isAdminOrSuperAdmin(req)) {
       return res.status(403).json({
         success: false,
-        message: "Only Super Admin can access company timesheets.",
+        message: "Only Admin or Super Admin can access company timesheets.",
       });
     }
 
@@ -2643,7 +2646,7 @@ export const getLastWeekEmployeeWorkSummary = async (req, res) => {
     // AUTHENTICATION
     // =========================================
 
-    if (!isSuperAdmin(req) && !isEmployee(req)) {
+    if (!isAdminOrSuperAdmin(req) && !isEmployee(req)) {
       return res.status(403).json({
         success: false,
         message: "You are not authorized to view this report.",

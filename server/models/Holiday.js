@@ -32,7 +32,7 @@ holidayType: {
 
     createdByRole: {
       type: String,
-      enum: ["superadmin", "employee"],
+      enum: ["superadmin", "admin", "employee"],
       required: true,
     },
   },

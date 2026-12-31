@@ -5,19 +5,21 @@ import AttendanceRequest from "../models/AttendanceRequest.js";
 import Holiday from "../models/Holiday.js";
 import Department from "../models/Department.js";
 
+const isAdminOrSuperAdmin = (req) =>
+  ["admin", "superadmin"].includes(req.user?.role);
+
 const getCompanyId = (req) => {
-  const companyId =
-    req.user?.role === "superadmin"
-      ? req.companyId
-      : req.user?.role === "employee"
-        ? req.user?.companyId
-        : null;
+  const companyId = isAdminOrSuperAdmin(req)
+    ? req.companyId
+    : req.user?.role === "employee"
+      ? req.user?.companyId
+      : null;
 
   if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
     return null;
   }
 
-  return companyId;
+  return String(companyId);
 };
 
 // Get today's date in India timezone
@@ -36,8 +38,7 @@ const getTodayDate = () => {
 // ORDINARY EMPLOYEE = OWN ATTENDANCE ONLY
 // =====================================================
 const getAttendanceViewer = async (req, companyId) => {
-  // Super Admin can view all employees in selected company.
-  if (req.user?.role === "superadmin") {
+  if (isAdminOrSuperAdmin(req)) {
     return {
       success: true,
       isCompanyWide: true,

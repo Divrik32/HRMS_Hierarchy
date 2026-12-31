@@ -588,11 +588,11 @@ const HRAllEmployeesAttendance = () => {
   // VIEW STATES
   const [isCompanyWide, setIsCompanyWide] = useState(null);
   const [attendanceView, setAttendanceView] = useState("single");
-
+  
   const [selectedDate, setSelectedDate] = useState(today);
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
-
+  const [approvedLeaveRequests, setApprovedLeaveRequests] = useState([]);
   const [selectedMonth, setSelectedMonth] = useState(
     String(currentMonth.month).padStart(2, "0")
   );
@@ -614,8 +614,6 @@ const HRAllEmployeesAttendance = () => {
 
   // Key: employeeMongoId_YYYY-MM-DD, Value: "Full Day" / "Half Day"
   const [approvedLeaveDates, setApprovedLeaveDates] = useState({});
-  const [approvedPaidLeaveDates, setApprovedPaidLeaveDates] = useState({});
-const [approvedUnpaidLeaveDates, setApprovedUnpaidLeaveDates] = useState({});
   const [companyHolidayDates, setCompanyHolidayDates] = useState([]);
 
   // LOADING
@@ -702,11 +700,11 @@ const getEmployeeDayStatus = useCallback(
 const loadApprovedLeaves = useCallback(async () => {
   try {
     const response = await api.get("/leaves/all-employee-leaves");
-    const requests = response.data?.requests || [];
+
+const requests = response.data?.requests || [];
+    setApprovedLeaveRequests(requests);
 
     const leaveMap = {};
-    const paidLeaveMap = {};
-    const unpaidLeaveMap = {};
 
     requests.forEach((request) => {
       if (request?.status !== "Approved") return;
@@ -714,46 +712,18 @@ const loadApprovedLeaves = useCallback(async () => {
       const employeeId = getEmployeeMongoId(request.employeeId);
       if (!employeeId || !Array.isArray(request.leaveDates)) return;
 
-      const unpaidDays = Number(request.unpaidDays || 0);
-      const totalDays = Number(request.totalDays || 0);
-
-      let leaveCategory = null;
-
-      if (
-        request.isUnpaidLeave === true ||
-        (totalDays > 0 && unpaidDays >= totalDays)
-      ) {
-        leaveCategory = "unpaid";
-      } else if (unpaidDays <= 0) {
-        leaveCategory = "paid";
-      }
-
-      // Mixed paid + unpaid request-এর date-wise ভাগ schema-তে নেই।
-      // তাই mixed request-কে Paid বা Unpaid হিসেবে অনুমান করা হচ্ছে না।
       request.leaveDates.forEach((day) => {
         const dateKey = getAttendanceDateKey(day.date);
         if (!dateKey) return;
 
-        const key = `${employeeId}_${dateKey}`;
-        const dayType = day.dayType || "Full Day";
-
-        leaveMap[key] = dayType;
-
-        if (leaveCategory === "paid") {
-          paidLeaveMap[key] = dayType;
-        } else if (leaveCategory === "unpaid") {
-          unpaidLeaveMap[key] = dayType;
-        }
+        leaveMap[`${employeeId}_${dateKey}`] = day.dayType || "Full Day";
       });
     });
 
     setApprovedLeaveDates(leaveMap);
-    setApprovedPaidLeaveDates(paidLeaveMap);
-    setApprovedUnpaidLeaveDates(unpaidLeaveMap);
   } catch (error) {
+    setApprovedLeaveRequests([]);
     setApprovedLeaveDates({});
-    setApprovedPaidLeaveDates({});
-    setApprovedUnpaidLeaveDates({});
 
     toast.error(
       error.response?.data?.message ||
@@ -927,7 +897,9 @@ const loadApprovedLeaves = useCallback(async () => {
 
       if (companyWide) {
         await loadApprovedLeaves();
+
       } else {
+        setApprovedLeaveRequests([]);
         setApprovedLeaveDates({});
       }
     } catch (error) {
@@ -1110,8 +1082,10 @@ const loadApprovedLeaves = useCallback(async () => {
   let paidLeaves = 0;
   let unpaidLeaves = 0;
 
-  const getLeaveUnits = (dayType) =>
-    String(dayType).toLowerCase().includes("half") ? 0.5 : 1;
+  const toLeaveNumber = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+  };
 
   const selectedEmployees = (
     attendanceView === "single"
@@ -1162,23 +1136,80 @@ const loadApprovedLeaves = useCallback(async () => {
     });
   }
 
-  // Paid / Unpaid leave calculation
-  selectedEmployees.forEach((employee) => {
-    const employeeId = getEmployeeMongoId(employee);
-    if (!employeeId) return;
+// Paid / Unpaid leave calculation
+// Same date-wise allocation logic used in AllEmployeeLeaveReportsForHR.jsx.
+// Allocate paid days first, then unpaid days, and count only dates in this view.
+const selectedEmployeeIds = new Set(
+  selectedEmployees.map((employee) => getEmployeeMongoId(employee))
+);
 
-    eligibleDates.forEach((dateKey) => {
-      const key = `${employeeId}_${dateKey}`;
+const leaveDateWindow =
+  attendanceView === "single"
+    ? { from: selectedDate, to: selectedDate }
+    : attendanceView === "range"
+      ? { from: startDate, to: endDate }
+      : {
+          from: matrixDates[0] || "",
+          to: matrixDates[matrixDates.length - 1] || "",
+        };
 
-      if (approvedPaidLeaveDates[key]) {
-        paidLeaves += getLeaveUnits(approvedPaidLeaveDates[key]);
-      }
+approvedLeaveRequests.forEach((leave) => {
+  if (leave?.status !== "Approved") return;
 
-      if (approvedUnpaidLeaveDates[key]) {
-        unpaidLeaves += getLeaveUnits(approvedUnpaidLeaveDates[key]);
-      }
-    });
+  const employeeId = getEmployeeMongoId(leave.employeeId);
+  if (!employeeId || !selectedEmployeeIds.has(employeeId)) return;
+
+  let paidLeft = toLeaveNumber(leave.leaveDays);
+  let unpaidLeft = toLeaveNumber(leave.unpaidDays);
+
+  // Fallback matches the leave report when both split values are absent/zero.
+  if (!paidLeft && !unpaidLeft) {
+    if (leave.leaveType === "Unpaid Leave" || leave.isUnpaidLeave === true) {
+      unpaidLeft = toLeaveNumber(leave.totalDays);
+    } else {
+      paidLeft = toLeaveNumber(leave.totalDays);
+    }
+  }
+
+  const leaveDates = Array.isArray(leave.leaveDates)
+    ? [...leave.leaveDates].sort(
+        (a, b) => new Date(a.date) - new Date(b.date)
+      )
+    : [];
+
+  const dateEntries = leaveDates.length
+    ? leaveDates.map((day) => ({
+        key: getAttendanceDateKey(day.date),
+        days: String(day.dayType || "Full Day")
+          .toLowerCase()
+          .includes("half")
+          ? 0.5
+          : 1,
+      }))
+    : [{ key: "", days: toLeaveNumber(leave.totalDays) }];
+
+  dateEntries.forEach(({ key, days }) => {
+    const paid = Math.min(days, paidLeft);
+    const unpaid = Math.min(days - paid, unpaidLeft);
+
+    // Consume allocation in chronological order even when a date is outside
+    // the selected window, exactly like the leave report's getUsage().
+    paidLeft -= paid;
+    unpaidLeft -= unpaid;
+
+    const inPeriod =
+      key &&
+      leaveDateWindow.from &&
+      leaveDateWindow.to &&
+      key >= leaveDateWindow.from &&
+      key <= leaveDateWindow.to;
+
+    if (!inPeriod) return;
+
+    paidLeaves += paid;
+    unpaidLeaves += unpaid;
   });
+});
 
   // Not Checked In calculation
   let notCheckedIn = 0;
@@ -1213,6 +1244,7 @@ const loadApprovedLeaves = useCallback(async () => {
 
   return {
     totalEmployees,
+    eligibleDays: eligibleDates.length,
     checkedIn,
     checkedOut,
     notCheckedIn,
@@ -1229,8 +1261,7 @@ const loadApprovedLeaves = useCallback(async () => {
   companyAttendance,
   companyAttendanceGroups,
   selectedPeopleIds,
-  approvedPaidLeaveDates,
-  approvedUnpaidLeaveDates,
+  approvedLeaveRequests,
   getApprovedLeaveType,
   isEmployeeSelected,
 ]);
@@ -1745,7 +1776,7 @@ const loadApprovedLeaves = useCallback(async () => {
             </div>
 
             {/* SUMMARY */}
-            <div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-3 xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-3 xl:grid-cols-7">
               <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <div className="rounded-lg bg-white p-2.5 text-slate-600 shadow-sm">
                   <Users size={18} />
@@ -1759,6 +1790,19 @@ const loadApprovedLeaves = useCallback(async () => {
                   </p>
                 </div>
               </div>
+
+              {/* ELIGIBLE DAYS */}
+<div className="flex items-center gap-3 rounded-xl border border-cyan-100 bg-cyan-50 p-4">
+  <div className="rounded-lg bg-white p-2.5 text-cyan-600 shadow-sm">
+    <CalendarDays size={18} />
+  </div>
+  <div>
+    <p className="text-xs font-medium text-cyan-700">Eligible Days</p>
+    <p className="mt-0.5 text-2xl font-bold text-cyan-700">
+      {displaySummary.eligibleDays}
+    </p>
+  </div>
+</div>
 
               <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
                 <div className="rounded-lg bg-white p-2.5 text-blue-600 shadow-sm">

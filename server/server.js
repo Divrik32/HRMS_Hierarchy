@@ -34,6 +34,7 @@ import { startCompletedTimesheetAutoSaveJob } from "./jobs/completedTimesheetAut
 import { startTimesheetEscalationCron } from "./jobs/timesheetEscalationCron.js";
 import { startCompOffAutomation } from "./controllers/compOffControllerNew.js";
 import { startTaskAutoEscalationJob } from "./jobs/taskAutoEscalationJob.js";
+import { startMonthEndAttendanceMailJob } from "./jobs/monthEndAttendanceMailJob.js";
 dotenv.config();
 
 dns.setServers(["1.1.1.1", "8.8.8.8"]);
@@ -109,6 +110,7 @@ const startServer = async () => {
       startTimesheetEscalationCron();
       startTaskDueNotificationJob();
       startTaskAutoEscalationJob();
+      startMonthEndAttendanceMailJob();
     });
   } catch (error) {
     console.error("Server startup failed:", error);

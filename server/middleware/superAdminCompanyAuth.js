@@ -2,6 +2,7 @@
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import SuperAdmin from "../models/SuperAdmin.js";
+import Company from "../models/Company.js";
 
 // =========================================
 // SUPER ADMIN + COMPANY ADMIN AUTHENTICATION
@@ -13,7 +14,7 @@ const superAdminCompanyAuth = async (req, res, next) => {
     const companyToken = req.cookies?.companyToken;
 
     // =========================================
-    // SUPER ADMIN / COMPANY ADMIN TOKEN
+    // 1. VERIFY SUPER ADMIN / ADMIN TOKEN
     // =========================================
 
     if (!superAdminToken) {
@@ -38,7 +39,8 @@ const superAdminCompanyAuth = async (req, res, next) => {
     }
 
     if (
-      !["superadmin", "admin"].includes(decodedSuperAdmin?.role) ||
+      !decodedSuperAdmin?.id ||
+      !["superadmin", "admin"].includes(decodedSuperAdmin.role) ||
       !mongoose.Types.ObjectId.isValid(decodedSuperAdmin.id)
     ) {
       return res.status(401).json({
@@ -48,7 +50,7 @@ const superAdminCompanyAuth = async (req, res, next) => {
     }
 
     // =========================================
-    // VERIFY ACCOUNT FROM DATABASE
+    // 2. VERIFY ACCOUNT FROM DATABASE
     // =========================================
 
     const account = await SuperAdmin.findById(
@@ -63,9 +65,49 @@ const superAdminCompanyAuth = async (req, res, next) => {
     }
 
     // =========================================
-    // COMPANY ADMIN AUTHENTICATION
+    // 3. VERIFY COMPANY TOKEN
+    // BOTH SUPER ADMIN AND ADMIN
     // =========================================
 
+    if (!companyToken) {
+      return res.status(401).json({
+        success: false,
+        message: "Company authentication required.",
+      });
+    }
+
+    let decodedCompany;
+
+    try {
+      decodedCompany = jwt.verify(
+        companyToken,
+        process.env.JWT_SECRET
+      );
+    } catch {
+      return res.status(401).json({
+        success: false,
+        message: "Company session is invalid or expired.",
+      });
+    }
+
+    if (
+      decodedCompany?.role !== "company" ||
+      !decodedCompany?.id ||
+      !mongoose.Types.ObjectId.isValid(decodedCompany.id)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid company authentication.",
+      });
+    }
+
+    // =========================================
+    // 4. COMPANY ID VALIDATION
+    // =========================================
+
+    const selectedCompanyId = decodedCompany.id.toString();
+
+    // Company Admin can access only assigned company
     if (account.role === "admin") {
       if (!account.companyId) {
         return res.status(403).json({
@@ -74,43 +116,44 @@ const superAdminCompanyAuth = async (req, res, next) => {
         });
       }
 
-      if (!companyToken) {
-        return res.status(401).json({
-          success: false,
-          message: "Company authentication required.",
-        });
-      }
-
-      let decodedCompany;
-
-      try {
-        decodedCompany = jwt.verify(
-          companyToken,
-          process.env.JWT_SECRET
-        );
-      } catch {
-        return res.status(401).json({
-          success: false,
-          message: "Company session is invalid or expired.",
-        });
-      }
-
       if (
-        decodedCompany?.role !== "company" ||
-        !mongoose.Types.ObjectId.isValid(decodedCompany.id) ||
-        decodedCompany.id !== account.companyId.toString()
+        selectedCompanyId !== account.companyId.toString()
       ) {
-        return res.status(401).json({
+        return res.status(403).json({
           success: false,
-          message: "Invalid company authentication.",
+          message: "Access denied. Company mismatch.",
         });
       }
+    }
 
-      req.companyId = account.companyId.toString();
+    // Verify selected company exists and is active
+    const company = await Company.findById(
+      selectedCompanyId
+    ).select("_id companyName status");
+
+    if (!company) {
+      return res.status(404).json({
+        success: false,
+        message: "Selected company not found.",
+      });
+    }
+
+    if (company.status !== "active") {
+      return res.status(403).json({
+        success: false,
+        message: "Selected company is inactive.",
+      });
     }
 
     // =========================================
-    // SET AUTHENTICATED USER
+    // 5. ATTACH COMPANY CONTEXT
+    // BOTH SUPER ADMIN AND ADMIN
+    // =========================================
+
+    req.companyId = company._id.toString();
+
+    // =========================================
+    // 6. ATTACH AUTHENTICATED USER
     // =========================================
 
     req.user = {
@@ -119,15 +162,16 @@ const superAdminCompanyAuth = async (req, res, next) => {
       name: account.name,
       email: account.email,
       role: account.role,
-      ...(account.role === "admin" && {
-        companyId: account.companyId.toString(),
-      }),
+      companyId: company._id.toString(),
     };
 
     return next();
 
   } catch (error) {
-    console.error("Super Admin + Company Admin Auth Error:", error);
+    console.error(
+      "Super Admin + Company Admin Auth Error:",
+      error
+    );
 
     return res.status(500).json({
       success: false,

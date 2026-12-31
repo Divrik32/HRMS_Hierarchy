@@ -58,14 +58,15 @@ const isSuperAdmin = (req) => {
   ].includes(role);
 };
 
+const isAdminOrSuperAdmin = (req) => {
+  return ["admin", "superadmin"].includes(getUserRole(req));
+};
 
 // =====================================================
 // CHECK HOLIDAY MANAGEMENT ACCESS
 // SUPER ADMIN / HR / HEAD RECRUITER
 // =====================================================
-
 const checkHolidayAccess = async (req) => {
-  const user = getUser(req);
   const userId = getUserId(req);
 
   if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
@@ -75,12 +76,20 @@ const checkHolidayAccess = async (req) => {
     };
   }
 
-  // Super Admin
-  if (isSuperAdmin(req)) {
+  // Super Admin + Company Admin
+  if (isAdminOrSuperAdmin(req)) {
+    if (!req.companyId) {
+      return {
+        allowed: false,
+        message: "Company ID is required.",
+      };
+    }
+
     return {
       allowed: true,
       userId,
-      userType: "superadmin",
+      userType: getUserRole(req),
+      companyId: String(req.companyId),
     };
   }
 
@@ -120,25 +129,21 @@ const checkHolidayAccess = async (req) => {
   };
 };
 
-
 // =====================================================
 // GET COMPANY ID
 // =====================================================
-
 const getCompanyId = (req, access) => {
-  const user = getUser(req);
-
-  if (access.userType === "employee") {
-    return access.companyId;
+  if (access.companyId) {
+    return String(access.companyId);
   }
 
   return getId(
     req.params.companyId ||
     req.body.companyId ||
-    user.companyId
+    req.query.companyId ||
+    getUser(req).companyId
   );
 };
-
 
 // =====================================================
 // VALIDATE COMPANY ID
@@ -361,24 +366,22 @@ export const createHolidays = async (req, res) => {
 // 2. GET HOLIDAYS BY YEAR
 // GET /api/holidays/:companyId?year=2026
 // =====================================================
-
 export const getHolidays = async (req, res) => {
   try {
-    const user = getUser(req);
-
-    const userId = getUserId(req);
-
-    if (!userId) {
-      return res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
-    }
-
     let companyId;
 
-    // Employee: company comes from authenticated employee record
-    if (!isSuperAdmin(req)) {
+    if (isAdminOrSuperAdmin(req)) {
+      companyId = getId(req.companyId);
+    } else {
+      const userId = getUserId(req);
+
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
       const employee = await Employee.findById(userId)
         .select("companyId status");
 
@@ -390,12 +393,6 @@ export const getHolidays = async (req, res) => {
       }
 
       companyId = String(employee.companyId);
-    } else {
-      companyId = getId(
-        req.params.companyId ||
-        req.query.companyId ||
-        user.companyId
-      );
     }
 
     if (!validateCompanyId(companyId)) {
@@ -406,7 +403,6 @@ export const getHolidays = async (req, res) => {
     }
 
     const currentYear = new Date().getUTCFullYear();
-
     const year = Number(req.query.year || currentYear);
 
     if (
@@ -450,28 +446,38 @@ export const getHolidays = async (req, res) => {
   }
 };
 
-
 // =====================================================
 // 3. GET SINGLE HOLIDAY
 // GET /api/holidays/:companyId/holiday/:holidayId
 // =====================================================
-
 export const getHolidayById = async (req, res) => {
   try {
-    const userId = getUserId(req);
+    let companyId;
 
-    if (!userId) {
-      return res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+    if (isAdminOrSuperAdmin(req)) {
+      companyId = getId(req.companyId);
+    } else {
+      const userId = getUserId(req);
+
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      const employee = await Employee.findById(userId)
+        .select("companyId status");
+
+      if (!employee || employee.status !== "active") {
+        return res.status(403).json({
+          success: false,
+          message: "Employee account is not active.",
+        });
+      }
+
+      companyId = String(employee.companyId);
     }
-
-    const companyId = getId(
-      isSuperAdmin(req)
-        ? req.params.companyId || getUser(req).companyId
-        : (await Employee.findById(userId).select("companyId"))?.companyId
-    );
 
     const { holidayId } = req.params;
 
@@ -517,23 +523,22 @@ export const getHolidayById = async (req, res) => {
 // GET /api/holidays/:companyId/all
 // No date range or year filter
 // =====================================================
-
 export const getCompanyAllHolidays = async (req, res) => {
   try {
-    const user = getUser(req);
-    const userId = getUserId(req);
-
-    if (!userId) {
-      return res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
-    }
-
     let companyId;
 
-    // Employee: company comes from authenticated employee record
-    if (!isSuperAdmin(req)) {
+    if (isAdminOrSuperAdmin(req)) {
+      companyId = getId(req.companyId);
+    } else {
+      const userId = getUserId(req);
+
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
       const employee = await Employee.findById(userId)
         .select("companyId status");
 
@@ -545,12 +550,6 @@ export const getCompanyAllHolidays = async (req, res) => {
       }
 
       companyId = String(employee.companyId);
-    } else {
-      companyId = getId(
-        req.params.companyId ||
-        req.query.companyId ||
-        user.companyId
-      );
     }
 
     if (!validateCompanyId(companyId)) {
@@ -560,7 +559,6 @@ export const getCompanyAllHolidays = async (req, res) => {
       });
     }
 
-    // Fetch every holiday, regardless of year or date range
     const holidays = await Holiday.find({
       companyId,
     })
@@ -572,7 +570,6 @@ export const getCompanyAllHolidays = async (req, res) => {
       total: holidays.length,
       holidays,
     });
-
   } catch (error) {
     console.error("Get All Company Holidays Error:", error);
 
@@ -583,7 +580,6 @@ export const getCompanyAllHolidays = async (req, res) => {
     });
   }
 };
-
 
 // =====================================================
 // 4. UPDATE HOLIDAY

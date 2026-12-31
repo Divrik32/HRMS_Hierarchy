@@ -12,6 +12,8 @@ import {
   X,
   Download,
   Clock,
+  CalendarCheck,
+  CalendarX,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import api from "../../api/axios";
@@ -142,23 +144,38 @@ const buildMyLeaveMap = (requests) => {
       .sort((a, b) => new Date(a.date) - new Date(b.date));
 
     const isUnpaidOnly =
-      !request.leaveType || request.leaveType === "Unpaid Leave";
+      !request.leaveType ||
+      request.leaveType === "Unpaid Leave" ||
+      request.isUnpaidLeave === true;
 
-    let remainingPaid = isUnpaidOnly ? 0 : roundHalf(request.leaveDays);
+    // If neither split value exists, a paid-type leave is fully paid
+    const hasSplit =
+      Number(request.leaveDays) > 0 || Number(request.unpaidDays) > 0;
+
+    let remainingPaid = 0;
+    if (!isUnpaidOnly) {
+      remainingPaid = hasSplit ? roundHalf(request.leaveDays) : Infinity;
+    }
 
     dates.forEach((item) => {
       const dateKey = getAttendanceDateKey(item.date);
       if (!dateKey) return;
 
-      const dayValue = item.dayType === "Half Day" ? 0.5 : 1;
+      const dayType = item.dayType === "Half Day" ? "Half Day" : "Full Day";
+      const dayValue = dayType === "Half Day" ? 0.5 : 1;
       const paidDays = Math.min(dayValue, remainingPaid);
       remainingPaid = roundHalf(remainingPaid - paidDays);
 
+      // Two half-day leaves on the same date add up to a full day
+      const previous = map[dateKey];
+
       map[dateKey] = {
-        dayType: item.dayType === "Half Day" ? "Half Day" : "Full Day",
+        dayType: previous ? "Full Day" : dayType,
         leaveType: isUnpaidOnly ? "Unpaid Leave" : request.leaveType,
-        paidDays: roundHalf(paidDays),
-        unpaidDays: roundHalf(dayValue - paidDays),
+        paidDays: roundHalf((previous?.paidDays || 0) + paidDays),
+        unpaidDays: roundHalf(
+          (previous?.unpaidDays || 0) + dayValue - paidDays
+        ),
       };
     });
   });
@@ -304,6 +321,69 @@ const DualScrollTable = ({ children, maxHeight = "68vh" }) => {
 // =========================================
 // SMALL UI COMPONENTS
 // =========================================
+
+const SUMMARY_TONES = {
+  slate: {
+    card: "border-slate-200 bg-slate-50",
+    icon: "text-slate-600",
+    label: "text-slate-500",
+    value: "text-slate-800",
+  },
+  cyan: {
+    card: "border-cyan-100 bg-cyan-50",
+    icon: "text-cyan-600",
+    label: "text-cyan-700",
+    value: "text-cyan-700",
+  },
+  blue: {
+    card: "border-blue-100 bg-blue-50",
+    icon: "text-blue-600",
+    label: "text-blue-700",
+    value: "text-blue-700",
+  },
+  emerald: {
+    card: "border-emerald-100 bg-emerald-50",
+    icon: "text-emerald-600",
+    label: "text-emerald-700",
+    value: "text-emerald-700",
+  },
+  amber: {
+    card: "border-amber-100 bg-amber-50",
+    icon: "text-amber-600",
+    label: "text-amber-700",
+    value: "text-amber-700",
+  },
+  violet: {
+    card: "border-violet-100 bg-violet-50",
+    icon: "text-violet-600",
+    label: "text-violet-700",
+    value: "text-violet-700",
+  },
+  rose: {
+    card: "border-rose-100 bg-rose-50",
+    icon: "text-rose-600",
+    label: "text-rose-700",
+    value: "text-rose-700",
+  },
+};
+
+const SummaryCard = ({ label, value, icon: Icon, tone }) => {
+  const classes = SUMMARY_TONES[tone];
+
+  return (
+    <div
+      className={`flex items-center gap-3 rounded-xl border p-4 ${classes.card}`}
+    >
+      <div className={`rounded-lg bg-white p-2.5 shadow-sm ${classes.icon}`}>
+        <Icon size={18} />
+      </div>
+      <div>
+        <p className={`text-xs font-medium ${classes.label}`}>{label}</p>
+        <p className={`mt-0.5 text-2xl font-bold ${classes.value}`}>{value}</p>
+      </div>
+    </div>
+  );
+};
 
 const TimePill = ({ value, type }) => {
   if (!value) return <span className="text-slate-300">—</span>;
@@ -451,8 +531,8 @@ const MyAttendance = () => {
   const [startDate, setStartDate] = useState(getCurrentWeekMonday());
   const [endDate, setEndDate] = useState(today);
   const [historyData, setHistoryData] = useState(null);
-const [historyRequests, setHistoryRequests] = useState([]);
-const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRequests, setHistoryRequests] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [me, setMe] = useState(null);
   const [myAttendanceList, setMyAttendanceList] = useState([]);
   const [myLeaveByDate, setMyLeaveByDate] = useState({});
@@ -552,36 +632,42 @@ const [historyLoading, setHistoryLoading] = useState(false);
   useEffect(() => {
     loadMyAttendance();
   }, [loadMyAttendance]);
+
   useEffect(() => {
-  if (!historyData?.date) return;
+    if (!historyData?.date) return;
 
-  const fetchHistory = async () => {
-    try {
-      setHistoryLoading(true);
-      setHistoryRequests([]);
+    const fetchHistory = async () => {
+      try {
+        setHistoryLoading(true);
+        setHistoryRequests([]);
 
-      const response = await api.get(
-        "/attendance/my-attendance-request-history",
-        {
-          params: {
-            attendanceDate: historyData.date,
-          },
-        }
-      );
+        const response = await api.get(
+          "/attendance/my-attendance-request-history",
+          {
+            params: {
+              attendanceDate: historyData.date,
+            },
+          }
+        );
 
-      setHistoryRequests(response.data.requests || []);
-    } catch (error) {
-      console.error("Attendance History Error:", error);
-      toast.error(
-        error.response?.data?.message || "Failed to load history"
-      );
-    } finally {
-      setHistoryLoading(false);
-    }
+        setHistoryRequests(response.data.requests || []);
+      } catch (error) {
+        console.error("Attendance History Error:", error);
+        toast.error(
+          error.response?.data?.message || "Failed to load history"
+        );
+      } finally {
+        setHistoryLoading(false);
+      }
+    };
+
+    fetchHistory();
+  }, [historyData]);
+
+  const closeHistory = () => {
+    setHistoryData(null);
+    setHistoryRequests([]);
   };
-
-  fetchHistory();
-}, [historyData]);
 
   // =========================================
   // ROWS (one per date, latest first)
@@ -626,23 +712,43 @@ const [historyLoading, setHistoryLoading] = useState(false);
       });
   }, [myAttendanceList, companyHolidayDates, myLeaveByDate, startDate, endDate, today]);
 
-  const myAttendanceSummary = useMemo(
-    () => ({
-      records: myAttendanceRows.filter(
-        (row) => row.attendance?.checkIn || row.attendance?.checkOut
-      ).length,
-      checkedIn: myAttendanceRows.filter((row) => row.attendance?.checkIn).length,
-      checkedOut: myAttendanceRows.filter((row) => row.attendance?.checkOut).length,
-      notCheckedIn: myAttendanceRows.filter(
-        (row) =>
-          !row.sunday &&
-          !row.holiday &&
-          row.leave?.dayType !== "Full Day" &&
-          !row.attendance?.checkIn
-      ).length,
-    }),
-    [myAttendanceRows]
-  );
+  // =========================================
+  // SUMMARY
+  // =========================================
+
+  const myAttendanceSummary = useMemo(() => {
+    const summary = {
+      records: 0,
+      eligibleDays: 0,
+      checkedIn: 0,
+      checkedOut: 0,
+      notCheckedIn: 0,
+      paidLeaves: 0,
+      unpaidLeaves: 0,
+    };
+
+    myAttendanceRows.forEach((row) => {
+      const checkIn = row.attendance?.checkIn;
+      const checkOut = row.attendance?.checkOut;
+      const workingDay = !row.sunday && !row.holiday;
+
+      if (checkIn || checkOut) summary.records += 1;
+      if (checkIn) summary.checkedIn += 1;
+      if (checkOut) summary.checkedOut += 1;
+
+      // Office open days: Sunday and company holidays excluded
+      if (workingDay) summary.eligibleDays += 1;
+
+      if (workingDay && !checkIn && row.leave?.dayType !== "Full Day") {
+        summary.notCheckedIn += 1;
+      }
+
+      summary.paidLeaves += row.leave?.paidDays || 0;
+      summary.unpaidLeaves += row.leave?.unpaidDays || 0;
+    });
+
+    return summary;
+  }, [myAttendanceRows]);
 
   const myEmpId = me?.empId || "—";
 
@@ -739,6 +845,52 @@ const [historyLoading, setHistoryLoading] = useState(false);
   // =========================================
   // UI
   // =========================================
+
+  // Card order as shown on screen
+  const summaryCards = [
+    {
+      label: "My Records",
+      value: myAttendanceSummary.records,
+      icon: Users,
+      tone: "slate",
+    },
+    {
+      label: "Eligible Days",
+      value: myAttendanceSummary.eligibleDays,
+      icon: CalendarDays,
+      tone: "cyan",
+    },
+    {
+      label: "Checked In",
+      value: myAttendanceSummary.checkedIn,
+      icon: LogIn,
+      tone: "blue",
+    },
+    {
+      label: "Checked Out",
+      value: myAttendanceSummary.checkedOut,
+      icon: CheckCircle2,
+      tone: "emerald",
+    },
+    {
+      label: "Not Checked In",
+      value: myAttendanceSummary.notCheckedIn,
+      icon: AlertCircle,
+      tone: "amber",
+    },
+    {
+      label: "Paid Leaves",
+      value: myAttendanceSummary.paidLeaves,
+      icon: CalendarCheck,
+      tone: "violet",
+    },
+    {
+      label: "Unpaid Leaves",
+      value: myAttendanceSummary.unpaidLeaves,
+      icon: CalendarX,
+      tone: "rose",
+    },
+  ];
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
@@ -845,54 +997,10 @@ const [historyLoading, setHistoryLoading] = useState(false);
         </div>
 
         {/* SUMMARY */}
-        <div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-4">
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="rounded-lg bg-white p-2.5 text-slate-600 shadow-sm">
-              <Users size={18} />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500">My Records</p>
-              <p className="mt-0.5 text-2xl font-bold text-slate-800">
-                {myAttendanceSummary.records}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
-            <div className="rounded-lg bg-white p-2.5 text-blue-600 shadow-sm">
-              <LogIn size={18} />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-blue-700">Checked In</p>
-              <p className="mt-0.5 text-2xl font-bold text-blue-700">
-                {myAttendanceSummary.checkedIn}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4">
-            <div className="rounded-lg bg-white p-2.5 text-emerald-600 shadow-sm">
-              <CheckCircle2 size={18} />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-emerald-700">Checked Out</p>
-              <p className="mt-0.5 text-2xl font-bold text-emerald-700">
-                {myAttendanceSummary.checkedOut}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 rounded-xl border border-amber-100 bg-amber-50 p-4">
-            <div className="rounded-lg bg-white p-2.5 text-amber-600 shadow-sm">
-              <AlertCircle size={18} />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-amber-700">Not Checked In</p>
-              <p className="mt-0.5 text-2xl font-bold text-amber-700">
-                {myAttendanceSummary.notCheckedIn}
-              </p>
-            </div>
-          </div>
+        <div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-4 xl:grid-cols-7">
+          {summaryCards.map((card) => (
+            <SummaryCard key={card.label} {...card} />
+          ))}
         </div>
 
         {/* TABLE */}
@@ -1013,128 +1121,26 @@ const [historyLoading, setHistoryLoading] = useState(false);
                             RCO
                           </button>
                         </td>
+
                         <td className={cell}>
-  <button
-    type="button"
-    onClick={() =>
-      setHistoryData({
-        date: row.dateKey,
-        employeeId: myEmpId,
-      })
-    }
-    className="inline-flex items-center justify-center rounded-lg border border-purple-200 bg-purple-50 px-3.5 py-1.5 text-xs font-bold text-purple-700 transition hover:border-purple-300 hover:bg-purple-100"
-  >
-    View History
-  </button>
-</td>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHistoryData({
+                                date: row.dateKey,
+                                employeeId: myEmpId,
+                              })
+                            }
+                            className="inline-flex items-center justify-center rounded-lg border border-purple-200 bg-purple-50 px-3.5 py-1.5 text-xs font-bold text-purple-700 transition hover:border-purple-300 hover:bg-purple-100"
+                          >
+                            View History
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-              {historyData && (
-  <div
-    className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/50 p-4"
-    onClick={(e) => {
-      if (e.target === e.currentTarget) {
-        setHistoryData(null);
-        setHistoryRequests([]);
-      }
-    }}
-  >
-    <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-800">
-            Attendance Request History
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Date: {formatDate(historyData.date)}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            setHistoryData(null);
-            setHistoryRequests([]);
-          }}
-          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-red-500"
-        >
-          <X size={20} />
-        </button>
-      </div>
-
-      {/* Body */}
-      <div className="overflow-y-auto p-6">
-
-        {historyLoading ? (
-          <div className="py-12 text-center text-sm text-slate-500">
-            Loading attendance history...
-          </div>
-        ) : historyRequests.length === 0 ? (
-          <div className="py-12 text-center">
-            <p className="font-semibold text-slate-600">
-              No Request History Found
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              No attendance requests found for this date.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {historyRequests.map((item, index) => (
-              <div
-                key={item._id}
-                className="rounded-xl border border-slate-200 p-4"
-              >
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <span className="text-sm font-bold text-slate-700">
-                    Request #{historyRequests.length - index}
-                  </span>
-<span
-  className={`rounded-full px-3 py-1 text-xs font-bold ${
-    item.status === "Done" && item.isSubmitted
-      ? "bg-emerald-50 text-emerald-700"
-      : item.status === "Done"
-      ? "bg-blue-50 text-blue-700"
-      : "bg-amber-50 text-amber-700"
-  }`}
->
-  {item.status === "Done"
-    ? item.isSubmitted
-      ? "HR Responded & Submitted"
-      : "HR Marked Done · Not Submitted"
-    : "Not Responded by HR"}
-</span>
-                </div>
-
-                <p className="whitespace-pre-wrap text-sm text-slate-700">
-                  {item.request}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Footer */}
-      <div className="flex justify-end border-t border-slate-200 px-6 py-4">
-        <button
-          type="button"
-          onClick={() => {
-            setHistoryData(null);
-            setHistoryRequests([]);
-          }}
-          className="rounded-lg bg-slate-800 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-700"
-        >
-          Close
-        </button>
-      </div>
-    </div>
-  </div>
-)}
             </DualScrollTable>
           )}
         </div>
@@ -1149,6 +1155,99 @@ const [historyLoading, setHistoryLoading] = useState(false);
           {` across ${myAttendanceRows.length} days`}.
         </div>
       </div>
+
+      {/* HISTORY MODAL */}
+      {historyData && (
+        <div
+          className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeHistory();
+          }}
+        >
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-800">
+                  Attendance Request History
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Date: {formatDate(historyData.date)}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeHistory}
+                aria-label="Close"
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-red-500"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-6">
+              {historyLoading ? (
+                <div className="py-12 text-center text-sm text-slate-500">
+                  Loading attendance history...
+                </div>
+              ) : historyRequests.length === 0 ? (
+                <div className="py-12 text-center">
+                  <p className="font-semibold text-slate-600">
+                    No Request History Found
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    No attendance requests found for this date.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {historyRequests.map((item, index) => (
+                    <div
+                      key={item._id}
+                      className="rounded-xl border border-slate-200 p-4"
+                    >
+                      <div className="mb-3 flex items-center justify-between gap-3">
+                        <span className="text-sm font-bold text-slate-700">
+                          Request #{historyRequests.length - index}
+                        </span>
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-bold ${
+                            item.status === "Done" && item.isSubmitted
+                              ? "bg-emerald-50 text-emerald-700"
+                              : item.status === "Done"
+                                ? "bg-blue-50 text-blue-700"
+                                : "bg-amber-50 text-amber-700"
+                          }`}
+                        >
+                          {item.status === "Done"
+                            ? item.isSubmitted
+                              ? "HR Responded & Submitted"
+                              : "HR Marked Done · Not Submitted"
+                            : "Not Responded by HR"}
+                        </span>
+                      </div>
+
+                      <p className="whitespace-pre-wrap text-sm text-slate-700">
+                        {item.request}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-slate-200 px-6 py-4">
+              <button
+                type="button"
+                onClick={closeHistory}
+                className="rounded-lg bg-slate-800 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {rcoData && (
         <RcoCommentModal rcoData={rcoData} onClose={() => setRcoData(null)} />
