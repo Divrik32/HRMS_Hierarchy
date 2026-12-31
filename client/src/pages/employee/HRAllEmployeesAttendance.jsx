@@ -16,6 +16,8 @@ import {
   Download,
   Clock,
   Filter,
+  CalendarCheck,
+  CalendarX,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import api from "../../api/axios";
@@ -612,6 +614,8 @@ const HRAllEmployeesAttendance = () => {
 
   // Key: employeeMongoId_YYYY-MM-DD, Value: "Full Day" / "Half Day"
   const [approvedLeaveDates, setApprovedLeaveDates] = useState({});
+  const [approvedPaidLeaveDates, setApprovedPaidLeaveDates] = useState({});
+const [approvedUnpaidLeaveDates, setApprovedUnpaidLeaveDates] = useState({});
   const [companyHolidayDates, setCompanyHolidayDates] = useState([]);
 
   // LOADING
@@ -699,32 +703,58 @@ const loadApprovedLeaves = useCallback(async () => {
   try {
     const response = await api.get("/leaves/all-employee-leaves");
     const requests = response.data?.requests || [];
+
     const leaveMap = {};
+    const paidLeaveMap = {};
+    const unpaidLeaveMap = {};
 
     requests.forEach((request) => {
       if (request?.status !== "Approved") return;
 
       const employeeId = getEmployeeMongoId(request.employeeId);
-      if (!employeeId) return;
+      if (!employeeId || !Array.isArray(request.leaveDates)) return;
 
-      // Read leave dates from the actual LeaveRequest schema
+      const unpaidDays = Number(request.unpaidDays || 0);
+      const totalDays = Number(request.totalDays || 0);
+
+      let leaveCategory = null;
+
       if (
-        Array.isArray(request.leaveDates) &&
-        request.leaveDates.length > 0
+        request.isUnpaidLeave === true ||
+        (totalDays > 0 && unpaidDays >= totalDays)
       ) {
-        request.leaveDates.forEach((day) => {
-          const dateKey = getAttendanceDateKey(day.date);
-          if (!dateKey) return;
-
-          leaveMap[`${employeeId}_${dateKey}`] =
-            day.dayType || "Full Day";
-        });
+        leaveCategory = "unpaid";
+      } else if (unpaidDays <= 0) {
+        leaveCategory = "paid";
       }
+
+      // Mixed paid + unpaid request-এর date-wise ভাগ schema-তে নেই।
+      // তাই mixed request-কে Paid বা Unpaid হিসেবে অনুমান করা হচ্ছে না।
+      request.leaveDates.forEach((day) => {
+        const dateKey = getAttendanceDateKey(day.date);
+        if (!dateKey) return;
+
+        const key = `${employeeId}_${dateKey}`;
+        const dayType = day.dayType || "Full Day";
+
+        leaveMap[key] = dayType;
+
+        if (leaveCategory === "paid") {
+          paidLeaveMap[key] = dayType;
+        } else if (leaveCategory === "unpaid") {
+          unpaidLeaveMap[key] = dayType;
+        }
+      });
     });
 
     setApprovedLeaveDates(leaveMap);
+    setApprovedPaidLeaveDates(paidLeaveMap);
+    setApprovedUnpaidLeaveDates(unpaidLeaveMap);
   } catch (error) {
     setApprovedLeaveDates({});
+    setApprovedPaidLeaveDates({});
+    setApprovedUnpaidLeaveDates({});
+
     toast.error(
       error.response?.data?.message ||
         "Failed to load approved employee leaves."
@@ -1061,72 +1091,149 @@ const loadApprovedLeaves = useCallback(async () => {
   // =========================================
 
   const displaySummary = useMemo(() => {
-    const eligibleDates =
-      attendanceView === "single"
-        ? [selectedDate].filter(
-            (dateKey) =>
-              !isSunday(dateKey) &&
-              !companyHolidayDates.includes(dateKey)
-          )
-        : matrixDates.filter(
-            (dateKey) =>
-              !isSunday(dateKey) &&
-              !companyHolidayDates.includes(dateKey)
-          );
-
-    let totalEmployees = 0;
-    let checkedIn = 0;
-    let checkedOut = 0;
-
-    if (attendanceView === "single") {
-      totalEmployees = filteredSingleRows.length;
-
-      if (eligibleDates.length > 0) {
-        checkedIn = filteredSingleRows.filter(
-          (row) => Boolean(row.attendance?.checkIn)
-        ).length;
-
-        checkedOut = filteredSingleRows.filter(
-          (row) => Boolean(row.attendance?.checkOut)
-        ).length;
-      }
-    } else {
-      totalEmployees = filteredMatrixEmployees.length;
-
-      filteredMatrixEmployees.forEach((item) => {
-        const attendanceByDate = new Map(
-          (item.attendance || []).map((attendance) => [
-            getAttendanceDateKey(attendance.attendanceDate),
-            attendance,
-          ])
+  const eligibleDates =
+    attendanceView === "single"
+      ? [selectedDate].filter(
+          (dateKey) =>
+            !isSunday(dateKey) &&
+            !companyHolidayDates.includes(dateKey)
+        )
+      : matrixDates.filter(
+          (dateKey) =>
+            !isSunday(dateKey) &&
+            !companyHolidayDates.includes(dateKey)
         );
 
-        eligibleDates.forEach((dateKey) => {
-          const attendance = attendanceByDate.get(dateKey);
+  let totalEmployees = 0;
+  let checkedIn = 0;
+  let checkedOut = 0;
+  let paidLeaves = 0;
+  let unpaidLeaves = 0;
 
-          if (attendance?.checkIn) checkedIn += 1;
-          if (attendance?.checkOut) checkedOut += 1;
-        });
-      });
+  const getLeaveUnits = (dayType) =>
+    String(dayType).toLowerCase().includes("half") ? 0.5 : 1;
+
+  const selectedEmployees = (
+    attendanceView === "single"
+      ? companyAttendance.map((record) => record.employee)
+      : companyAttendanceGroups.map((item) => item.employee)
+  ).filter((employee, index, employees) => {
+    const employeeId = getEmployeeMongoId(employee);
+
+    return (
+      employeeId &&
+      isEmployeeSelected(employee) &&
+      employees.findIndex(
+        (item) => getEmployeeMongoId(item) === employeeId
+      ) === index
+    );
+  });
+
+  totalEmployees =
+  attendanceView === "single"
+    ? filteredSingleRows.length
+    : filteredMatrixEmployees.length;
+
+  if (attendanceView === "single") {
+    if (eligibleDates.length > 0) {
+      checkedIn = filteredSingleRows.filter(
+        (row) => Boolean(row.attendance?.checkIn)
+      ).length;
+
+      checkedOut = filteredSingleRows.filter(
+        (row) => Boolean(row.attendance?.checkOut)
+      ).length;
     }
+  } else {
+    filteredMatrixEmployees.forEach((item) => {
+      const attendanceByDate = new Map(
+        (item.attendance || []).map((attendance) => [
+          getAttendanceDateKey(attendance.attendanceDate),
+          attendance,
+        ])
+      );
 
-    return {
-      totalEmployees,
-      checkedIn,
-      checkedOut,
-      notCheckedIn: Math.max(
-        0,
-        totalEmployees * eligibleDates.length - checkedIn
-      ),
-    };
-  }, [
-    attendanceView,
-    selectedDate,
-    matrixDates,
-    companyHolidayDates,
-    filteredSingleRows,
-    filteredMatrixEmployees,
-  ]);
+      eligibleDates.forEach((dateKey) => {
+        const attendance = attendanceByDate.get(dateKey);
+
+        if (attendance?.checkIn) checkedIn += 1;
+        if (attendance?.checkOut) checkedOut += 1;
+      });
+    });
+  }
+
+  // Paid / Unpaid leave calculation
+  selectedEmployees.forEach((employee) => {
+    const employeeId = getEmployeeMongoId(employee);
+    if (!employeeId) return;
+
+    eligibleDates.forEach((dateKey) => {
+      const key = `${employeeId}_${dateKey}`;
+
+      if (approvedPaidLeaveDates[key]) {
+        paidLeaves += getLeaveUnits(approvedPaidLeaveDates[key]);
+      }
+
+      if (approvedUnpaidLeaveDates[key]) {
+        unpaidLeaves += getLeaveUnits(approvedUnpaidLeaveDates[key]);
+      }
+    });
+  });
+
+  // Not Checked In calculation
+  let notCheckedIn = 0;
+
+  if (attendanceView === "single") {
+    notCheckedIn = filteredSingleRows.filter(
+      (row) =>
+        !row.attendance?.checkIn &&
+        getApprovedLeaveType(row.employee, selectedDate) !== "Full Day" &&
+        eligibleDates.length > 0
+    ).length;
+  } else {
+    notCheckedIn = filteredMatrixEmployees.reduce((count, item) => {
+      const attendanceByDate = new Map(
+        (item.attendance || []).map((attendance) => [
+          getAttendanceDateKey(attendance.attendanceDate),
+          attendance,
+        ])
+      );
+
+      return (
+        count +
+        eligibleDates.filter((dateKey) => {
+          const attendance = attendanceByDate.get(dateKey);
+          const leaveType = getApprovedLeaveType(item.employee, dateKey);
+
+          return !attendance?.checkIn && leaveType !== "Full Day";
+        }).length
+      );
+    }, 0);
+  }
+
+  return {
+    totalEmployees,
+    checkedIn,
+    checkedOut,
+    notCheckedIn,
+    paidLeaves,
+    unpaidLeaves,
+  };
+}, [
+  attendanceView,
+  selectedDate,
+  matrixDates,
+  companyHolidayDates,
+  filteredSingleRows,
+  filteredMatrixEmployees,
+  companyAttendance,
+  companyAttendanceGroups,
+  selectedPeopleIds,
+  approvedPaidLeaveDates,
+  approvedUnpaidLeaveDates,
+  getApprovedLeaveType,
+  isEmployeeSelected,
+]);
 
   // =========================================
   // DATE CELL HELPERS
@@ -1638,7 +1745,7 @@ const loadApprovedLeaves = useCallback(async () => {
             </div>
 
             {/* SUMMARY */}
-            <div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 p-5 sm:grid-cols-3 xl:grid-cols-6">
               <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <div className="rounded-lg bg-white p-2.5 text-slate-600 shadow-sm">
                   <Users size={18} />
@@ -1692,6 +1799,37 @@ const loadApprovedLeaves = useCallback(async () => {
                   </p>
                 </div>
               </div>
+                          {/* PAID LEAVES */}
+<div className="flex items-center gap-3 rounded-xl border border-violet-100 bg-violet-50 p-4">
+  <div className="rounded-lg bg-white p-2.5 text-violet-600 shadow-sm">
+    <CalendarCheck size={18} />
+  </div>
+
+  <div>
+    <p className="text-xs font-medium text-violet-700">
+      Paid Leaves
+    </p>
+    <p className="mt-0.5 text-2xl font-bold text-violet-700">
+      {displaySummary.paidLeaves}
+    </p>
+  </div>
+</div>
+
+{/* UNPAID LEAVES */}
+<div className="flex items-center gap-3 rounded-xl border border-rose-100 bg-rose-50 p-4">
+  <div className="rounded-lg bg-white p-2.5 text-rose-600 shadow-sm">
+    <CalendarX size={18} />
+  </div>
+
+  <div>
+    <p className="text-xs font-medium text-rose-700">
+      Unpaid Leaves
+    </p>
+    <p className="mt-0.5 text-2xl font-bold text-rose-700">
+      {displaySummary.unpaidLeaves}
+    </p>
+  </div>
+</div>
             </div>
 
             {/* TABLE / MATRIX */}
