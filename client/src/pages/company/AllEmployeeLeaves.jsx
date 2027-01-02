@@ -5,6 +5,8 @@ import {
 } from "lucide-react";
 import api from "../../api/axios";
 import { toast } from "react-toastify";
+import * as XLSX from "xlsx";
+import { Download } from "lucide-react";
 
 const statusConfig = {
   Pending: { color: "bg-amber-50 text-amber-700 border-amber-200", icon: Clock },
@@ -194,8 +196,114 @@ function LeaveBalanceCard({
     ? leaveBalanceEmployees.filter((i) => selected.includes(i.employee?._id))
     : leaveBalanceEmployees;
 
-const [balanceFilterYear, setBalanceFilterYear] = useState(() => currentYM()[0]);
-const [balanceFilterMonth, setBalanceFilterMonth] = useState(() => currentYM()[1]);
+  const [balanceFilterYear, setBalanceFilterYear] = useState(() => currentYM()[0]);
+  const [balanceFilterMonth, setBalanceFilterMonth] = useState(() => currentYM()[1]);
+  const handleExportExcel = () => {
+  if (!rows.length) {
+    toast.error("No employee data available to export.");
+    return;
+  }
+
+  const employeeNames = rows.map(
+    ({ employee }) => employee?.name || "Unknown Employee"
+  );
+
+  const reportScope = selected.length
+    ? `Selected Employees (${rows.length})`
+    : `All Employees (${rows.length})`;
+
+  const data = [
+    ["Employee Leave Balance Report"],
+    ["Month", months[balanceFilterMonth - 1].label],
+    ["Year", balanceFilterYear],
+    ["Employee Selection", reportScope],
+    ["Employee Names", employeeNames.join(", ")],
+    [],
+    [
+      "Employee",
+      "Employee ID",
+      "Casual Leave",
+      "Sick Leave",
+      "Paid Leave",
+      "Comp-Off",
+      "Unpaid Leave",
+    ],
+    ...rows.map(({ employee = {}, leaveBalance = {} }) => [
+      employee.name || "Unknown Employee",
+      employee.empId || "N/A",
+      Number(leaveBalance.casualLeave || 0),
+      Number(leaveBalance.sickLeave || 0),
+      Number(leaveBalance.paidLeave || 0),
+      Number(leaveBalance.compOff || 0),
+      getUnpaidDays(
+        leaveBalance,
+        balanceFilterMonth,
+        balanceFilterYear
+      ),
+    ]),
+  ];
+
+  const worksheet = XLSX.utils.aoa_to_sheet(data);
+
+  worksheet["!cols"] = [
+    { wch: 25 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 15 },
+    { wch: 15 },
+  ];
+
+  worksheet["!merges"] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
+  ];
+
+  worksheet["!autofilter"] = {
+    ref: `A7:G${data.length}`,
+  };
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    workbook,
+    worksheet,
+    "Leave Balances"
+  );
+
+  XLSX.writeFile(
+    workbook,
+    `Employee_Leave_Balance_${months[balanceFilterMonth - 1].label}_${balanceFilterYear}.xlsx`
+  );
+};
+
+  const exportLeaveBalances = () => {
+    const exportRows = rows.map(({ employee = {}, leaveBalance = {} }) => ({
+      Employee: employee.name || "Unknown Employee",
+      "Employee ID": employee.empId || "N/A",
+      "Casual Leave": Number(leaveBalance.casualLeave || 0),
+      "Sick Leave": Number(leaveBalance.sickLeave || 0),
+      "Paid Leave": Number(leaveBalance.paidLeave || 0),
+      "Comp-Off": Number(leaveBalance.compOff || 0),
+      "Unpaid Leave": getUnpaidDays(leaveBalance, balanceFilterMonth, balanceFilterYear),
+    }));
+
+    if (!exportRows.length) {
+      toast.info("No employee leave balances to export.");
+      return;
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    worksheet["!cols"] = [
+      { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 16 },
+      { wch: 16 }, { wch: 14 }, { wch: 16 },
+    ];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Leave Balances");
+    XLSX.writeFile(
+      workbook,
+      `Employee_Leave_Balances_${months[balanceFilterMonth - 1].label}_${balanceFilterYear}.xlsx`
+    );
+  };
 
   const closeUnpaid = () => {
     setUnpaidEditorEmployeeId(null);
@@ -220,43 +328,30 @@ const [balanceFilterMonth, setBalanceFilterMonth] = useState(() => currentYM()[1
         <p className="mb-4 text-sm text-slate-600">
           Click a balance to update it. {rows.length} of {leaveBalanceEmployees.length} employee(s).
         </p>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_180px_130px] md:items-end">
-  <PeopleFilter
-    people={people}
-    selected={selected}
-    onChange={setSelected}
-  />
-
-  <label className="text-sm font-semibold text-slate-600">
-    Month
-    <select
-      value={balanceFilterMonth}
-      onChange={(e) => setBalanceFilterMonth(Number(e.target.value))}
-      className={`${field} mt-1 w-full !rounded-xl !py-3`}
-    >
-      {months.map((m) => (
-        <option key={m.value} value={m.value}>
-          {m.label}
-        </option>
-      ))}
-    </select>
-  </label>
-
-  <label className="text-sm font-semibold text-slate-600">
-    Year
-    <select
-      value={balanceFilterYear}
-      onChange={(e) => setBalanceFilterYear(Number(e.target.value))}
-      className={`${field} mt-1 w-full !rounded-xl !py-3`}
-    >
-      {years.map((y) => (
-        <option key={y} value={y}>
-          {y}
-        </option>
-      ))}
-    </select>
-  </label>
-</div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_180px_130px_auto] md:items-end">
+          <PeopleFilter people={people} selected={selected} onChange={setSelected} />
+          <label className="text-sm font-semibold text-slate-600">
+            Month
+            <select value={balanceFilterMonth} onChange={(e) => setBalanceFilterMonth(Number(e.target.value))} className={`${field} mt-1 w-full !rounded-xl !py-3`}>
+              {months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-semibold text-slate-600">
+            Year
+            <select value={balanceFilterYear} onChange={(e) => setBalanceFilterYear(Number(e.target.value))} className={`${field} mt-1 w-full !rounded-xl !py-3`}>
+              {years.map((y) => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </label>
+          <button
+  type="button"
+  onClick={handleExportExcel}
+  disabled={balanceLoading || !rows.length}
+  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#14506f] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#0b2f45] disabled:cursor-not-allowed disabled:opacity-50"
+>
+  <Download size={17} />
+  Export Excel
+</button>
+        </div>
       </div>
 
       {balanceLoading ? (
@@ -325,16 +420,12 @@ const [balanceFilterMonth, setBalanceFilterMonth] = useState(() => currentYM()[1
                     <td className="px-5 py-4">
                       <div className="flex items-center gap-4">
                         <span className="w-8 text-sm font-semibold text-orange-700">
-                          {formatDays(
-  getUnpaidDays(balance, balanceFilterMonth, balanceFilterYear)
-)}
+                          {formatDays(getUnpaidDays(balance, balanceFilterMonth, balanceFilterYear))}
                         </span>
                         <button
                           type="button"
                           title="Add unpaid leave"
-                          onClick={() =>
-  openUnpaidEditor(id, balanceFilterMonth, balanceFilterYear)
-}
+                          onClick={() => openUnpaidEditor(id, balanceFilterMonth, balanceFilterYear)}
                           className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-[#14506f] transition hover:border-[#14506f] hover:bg-[#14506f] hover:text-white focus-visible:ring-2 focus-visible:ring-sky-400"
                         >
                           <Plus size={13} />
@@ -609,12 +700,12 @@ export default function AllEmployeeLeaves() {
     setEditBalanceValue("");
   };
 
-const openUnpaidEditor = (employeeId, month, year) => {
-  setUnpaidEditorEmployeeId(employeeId);
-  setSelectedMonth(month);
-  setSelectedYear(year);
-  setUnpaidDaysInput("");
-};
+  const openUnpaidEditor = (employeeId, month, year) => {
+    setUnpaidEditorEmployeeId(employeeId);
+    setSelectedMonth(month);
+    setSelectedYear(year);
+    setUnpaidDaysInput("");
+  };
 
   const handleUnpaidLeaveUpdate = async (employeeId, balance) => {
     const value = Number(unpaidDaysInput);
