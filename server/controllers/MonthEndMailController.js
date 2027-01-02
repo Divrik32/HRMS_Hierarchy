@@ -357,13 +357,48 @@ export const sendMonthEndAttendanceEmails = async () => {
         leaveBreakdown.paidLeave +
         leaveBreakdown.compensationOff;
 
-      const absentDays = Math.max(
-        0,
-        totalEligibleDays -
-          presentDays -
-          totalPaidLeave -
-          unpaidLeave
-      );
+const presentDateSet = new Set(
+  attendanceRecords
+    .filter((record) => record.checkIn)
+    .map((record) => record.attendanceDate)
+);
+
+const leaveDateSet = new Set(
+  leaveRequests.flatMap((request) =>
+    request.leaveDates
+      .filter((item) => item.date)
+      .map((item) => getDateKey(item.date))
+  )
+);
+
+let absentDays = 0;
+
+const holidaySet = new Set(
+  holidays.map((holiday) => getDateKey(holiday.date))
+);
+
+const current = new Date(`${startKey}T00:00:00.000Z`);
+const end = new Date(`${endKey}T00:00:00.000Z`);
+
+while (current < end) {
+  const dateKey = current.toISOString().slice(0, 10);
+
+  const isSunday = current.getUTCDay() === 0;
+  const isHoliday = holidaySet.has(dateKey);
+  const hasCheckIn = presentDateSet.has(dateKey);
+  const hasLeave = leaveDateSet.has(dateKey);
+
+  if (
+    !isSunday &&
+    !isHoliday &&
+    !hasCheckIn &&
+    !hasLeave
+  ) {
+    absentDays++;
+  }
+
+  current.setUTCDate(current.getUTCDate() + 1);
+}
 
       const html = createEmailHTML({
         employeeName: employee.name,
