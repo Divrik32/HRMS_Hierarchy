@@ -243,14 +243,14 @@ export const createLeaveRequest = async (req, res) => {
 
     await session.withTransaction(async () => {
       // =========================================
-      // CHECK OVERLAPPING REQUESTS
+      // CHECK DAILY LEAVE CAPACITY
       // =========================================
 
       const requestedDateValues = normalizedLeaveDates.map(
         (item) => item.date
       );
 
-      const overlappingRequest = await LeaveRequest.findOne({
+      const overlappingRequests = await LeaveRequest.find({
         employeeId,
         companyId,
         status: {
@@ -259,20 +259,61 @@ export const createLeaveRequest = async (req, res) => {
         "leaveDates.date": {
           $in: requestedDateValues,
         },
-      }).session(session);
+      })
+        .select("leaveDates")
+        .session(session);
 
-      if (overlappingRequest) {
-        throw new Error(
-          "You already have a pending or approved leave request for one or more selected dates."
-        );
+      // Calculate already booked days for each date.
+      const bookedDaysMap = new Map();
+
+      overlappingRequests.forEach((existingRequest) => {
+        (existingRequest.leaveDates || []).forEach((entry) => {
+          const date = normalizeDate(entry.date);
+
+          if (!date) return;
+
+          const dateKey = date.toISOString().split("T")[0];
+
+          const bookedDays =
+            entry.dayType === "Half Day" ? 0.5 : 1;
+
+          bookedDaysMap.set(
+            dateKey,
+            Number(
+              (
+                (bookedDaysMap.get(dateKey) || 0) +
+                bookedDays
+              ).toFixed(2)
+            )
+          );
+        });
+      });
+
+      // Check existing + newly requested days.
+      for (const item of normalizedLeaveDates) {
+        const dateKey = item.date.toISOString().split("T")[0];
+
+        const alreadyBooked = bookedDaysMap.get(dateKey) || 0;
+
+        const requestedDays =
+          item.dayType === "Half Day" ? 0.5 : 1;
+
+        if (alreadyBooked + requestedDays > 1) {
+          throw new Error(
+            `You already have ${alreadyBooked} day(s) of leave booked on ${dateKey}. Only ${Math.max(
+              0,
+              1 - alreadyBooked
+            )} day(s) remaining.`
+          );
+        }
       }
-
-      let leaveDays = 0;
-      let unpaidDays = totalDays;
 
       // =========================================
       // CALCULATE PAID AND UNPAID DAYS
       // =========================================
+
+      let leaveDays = 0;
+      let unpaidDays = totalDays;
 
       if (leaveType) {
         const leaveBalance = await LeaveBalance.findOne({
@@ -347,7 +388,6 @@ export const createLeaveRequest = async (req, res) => {
 
             reason: reason.trim(),
 
-            // OPTIONAL DOCUMENTS
             documents: normalizedDocuments,
 
             status: "Pending",
@@ -1314,17 +1354,60 @@ export const resubmitLeaveRequest = async (req, res) => {
         (item) => item.date
       );
 
-      const overlappingRequest = await LeaveRequest.findOne({
-        _id: { $ne: request._id },
-        employeeId,
-        companyId,
-        status: {
-          $in: ["Pending", "Approved"],
-        },
-        "leaveDates.date": {
-          $in: requestedDateValues,
-        },
-      }).session(session);
+const overlappingRequests = await LeaveRequest.find({
+  _id: { $ne: request._id },
+  employeeId,
+  companyId,
+  status: {
+    $in: ["Pending", "Approved"],
+  },
+  "leaveDates.date": {
+    $in: requestedDateValues,
+  },
+})
+  .select("leaveDates")
+  .session(session);
+
+// Calculate already booked days for each date.
+const bookedDaysMap = new Map();
+
+overlappingRequests.forEach((existingRequest) => {
+  (existingRequest.leaveDates || []).forEach((entry) => {
+    const dateKey = normalizeDate(entry.date)
+      ?.toISOString()
+      .split("T")[0];
+
+    if (!dateKey) return;
+
+    const days = entry.dayType === "Half Day" ? 0.5 : 1;
+
+    bookedDaysMap.set(
+      dateKey,
+      Number(
+        ((bookedDaysMap.get(dateKey) || 0) + days).toFixed(2)
+      )
+    );
+  });
+});
+
+// Check existing + newly requested days.
+for (const item of normalizedLeaveDates) {
+  const dateKey = item.date.toISOString().split("T")[0];
+
+  const alreadyBooked = bookedDaysMap.get(dateKey) || 0;
+
+  const requestedDays =
+    item.dayType === "Half Day" ? 0.5 : 1;
+
+  if (alreadyBooked + requestedDays > 1) {
+    throw new Error(
+      `You already have ${alreadyBooked} day(s) of leave booked on ${dateKey}. Only ${Math.max(
+        0,
+        1 - alreadyBooked
+      )} day(s) remaining.`
+    );
+  }
+}
 
       if (overlappingRequest) {
         throw new Error(

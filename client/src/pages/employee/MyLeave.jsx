@@ -735,19 +735,27 @@ const handleRefresh = async () => {
     : 0;
 
   // Dates already used by my Pending / Approved requests
-  const bookedDates = useMemo(() => {
-    const set = new Set();
+const bookedDays = useMemo(() => {
+  const map = new Map();
 
-    requests
-      .filter((item) => ["Pending", "Approved"].includes(item.status))
-      .forEach((item) =>
-        (item.leaveDates || []).forEach((entry) => {
-          if (entry?.date) set.add(String(entry.date).slice(0, 10));
-        })
-      );
+  requests
+    .filter((item) => ["Pending", "Approved"].includes(item.status))
+    .forEach((item) => {
+      (item.leaveDates || []).forEach((entry) => {
+        if (!entry?.date) return;
 
-    return set;
-  }, [requests]);
+        const date = String(entry.date).slice(0, 10);
+        const days = entry.dayType === HALF ? 0.5 : 1;
+
+        map.set(
+          date,
+          roundDays((map.get(date) || 0) + days)
+        );
+      });
+    });
+
+  return map;
+}, [requests]);
 
   const sortedSelectedDates = useMemo(
     () => Object.keys(selectedDates).sort(),
@@ -910,14 +918,21 @@ const resetApplyForm = () => {
   };
 
   const toggleDate = (date) => {
-    setSelectedDates((prev) => {
-      if (prev[date]) {
-        const { [date]: removed, ...rest } = prev;
-        return rest;
-      }
-      return { ...prev, [date]: FULL };
-    });
-  };
+  setSelectedDates((prev) => {
+    if (prev[date]) {
+      const { [date]: removed, ...rest } = prev;
+      return rest;
+    }
+
+    // If 0.5 day is already booked, select only the remaining 0.5.
+    const alreadyBooked = bookedDays.get(date) || 0;
+
+    return {
+      ...prev,
+      [date]: alreadyBooked >= 0.5 ? HALF : FULL,
+    };
+  });
+};
 
   const changeDateType = (date, type) =>
     setSelectedDates((prev) => ({ ...prev, [date]: type }));
@@ -928,8 +943,7 @@ const resetApplyForm = () => {
       return rest;
     });
 
-  const isDateDisabled = (date) => bookedDates.has(date);
-
+  const isDateDisabled = (date) => (bookedDays.get(date) || 0) >= 1;
   const getDateTone = (date) => allocation[date]?.tone || "green";
 
   // =====================================================
