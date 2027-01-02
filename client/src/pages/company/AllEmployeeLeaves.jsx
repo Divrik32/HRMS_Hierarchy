@@ -194,9 +194,8 @@ function LeaveBalanceCard({
     ? leaveBalanceEmployees.filter((i) => selected.includes(i.employee?._id))
     : leaveBalanceEmployees;
 
-  const [year, month] = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit",
-  }).format(new Date()).split("-").map(Number);
+const [balanceFilterYear, setBalanceFilterYear] = useState(() => currentYM()[0]);
+const [balanceFilterMonth, setBalanceFilterMonth] = useState(() => currentYM()[1]);
 
   const closeUnpaid = () => {
     setUnpaidEditorEmployeeId(null);
@@ -221,7 +220,43 @@ function LeaveBalanceCard({
         <p className="mb-4 text-sm text-slate-600">
           Click a balance to update it. {rows.length} of {leaveBalanceEmployees.length} employee(s).
         </p>
-        <PeopleFilter people={people} selected={selected} onChange={setSelected} />
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_180px_130px] md:items-end">
+  <PeopleFilter
+    people={people}
+    selected={selected}
+    onChange={setSelected}
+  />
+
+  <label className="text-sm font-semibold text-slate-600">
+    Month
+    <select
+      value={balanceFilterMonth}
+      onChange={(e) => setBalanceFilterMonth(Number(e.target.value))}
+      className={`${field} mt-1 w-full !rounded-xl !py-3`}
+    >
+      {months.map((m) => (
+        <option key={m.value} value={m.value}>
+          {m.label}
+        </option>
+      ))}
+    </select>
+  </label>
+
+  <label className="text-sm font-semibold text-slate-600">
+    Year
+    <select
+      value={balanceFilterYear}
+      onChange={(e) => setBalanceFilterYear(Number(e.target.value))}
+      className={`${field} mt-1 w-full !rounded-xl !py-3`}
+    >
+      {years.map((y) => (
+        <option key={y} value={y}>
+          {y}
+        </option>
+      ))}
+    </select>
+  </label>
+</div>
       </div>
 
       {balanceLoading ? (
@@ -290,12 +325,16 @@ function LeaveBalanceCard({
                     <td className="px-5 py-4">
                       <div className="flex items-center gap-4">
                         <span className="w-8 text-sm font-semibold text-orange-700">
-                          {formatDays(getUnpaidDays(balance, month, year))}
+                          {formatDays(
+  getUnpaidDays(balance, balanceFilterMonth, balanceFilterYear)
+)}
                         </span>
                         <button
                           type="button"
                           title="Add unpaid leave"
-                          onClick={() => openUnpaidEditor(id, balance)}
+                          onClick={() =>
+  openUnpaidEditor(id, balanceFilterMonth, balanceFilterYear)
+}
                           className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-[#14506f] transition hover:border-[#14506f] hover:bg-[#14506f] hover:text-white focus-visible:ring-2 focus-visible:ring-sky-400"
                         >
                           <Plus size={13} />
@@ -570,13 +609,12 @@ export default function AllEmployeeLeaves() {
     setEditBalanceValue("");
   };
 
-  const openUnpaidEditor = (employeeId) => {
-    const [year, month] = currentYM();
-    setUnpaidEditorEmployeeId(employeeId);
-    setSelectedMonth(month);
-    setSelectedYear(year);
-    setUnpaidDaysInput("");
-  };
+const openUnpaidEditor = (employeeId, month, year) => {
+  setUnpaidEditorEmployeeId(employeeId);
+  setSelectedMonth(month);
+  setSelectedYear(year);
+  setUnpaidDaysInput("");
+};
 
   const handleUnpaidLeaveUpdate = async (employeeId, balance) => {
     const value = Number(unpaidDaysInput);

@@ -2604,17 +2604,25 @@ export const updateEmployeeLeaveBalance = async (req, res) => {
     const numericValue = Number(value);
 
     if (
-      value === undefined ||
-      value === null ||
-      value === "" ||
-      !Number.isFinite(numericValue) ||
-      numericValue === 0
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Leave balance must be a valid non-zero number.",
-      });
-    }
+  value === undefined ||
+  value === null ||
+  value === "" ||
+  !Number.isFinite(numericValue)
+) {
+  return res.status(400).json({
+    success: false,
+    message: "Leave balance must be a valid number.",
+  });
+}
+
+// Zero is allowed for normal leave balances.
+// But unpaid leave adjustment must be non-zero.
+if (field === "unpaidLeavesByMonth" && numericValue === 0) {
+  return res.status(400).json({
+    success: false,
+    message: "Unpaid leave adjustment must be non-zero.",
+  });
+}
 
     // Allowed normal leave balance fields
     const allowedFields = [
