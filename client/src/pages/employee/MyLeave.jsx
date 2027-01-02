@@ -613,8 +613,7 @@ const [selectedDocuments, setSelectedDocuments] = useState([]);
         casualLeave: toNumber(data.casualLeave),
         sickLeave: toNumber(data.sickLeave),
         paidLeave: toNumber(data.paidLeave),
-        // Comp-Off is not implemented yet, so it stays 0 for now
-        compOffBalance: 0,
+        compOffBalance: toNumber(data.compOff),
       });
     } catch (error) {
       console.error("Fetch Leave Balance Error:", error);
